@@ -71,6 +71,7 @@ test("remove: a stray executor goes on a yes only; one in the config, the contro
     fake.addInstance("agent-forge", "agent-control", { status: "Running", config: { "user.forge.role": "control" } });
     for (const n of [1, 2, 3]) fake.addInstance("agent-forge", `agent-executor-${n}`, { status: "Running", config: { "user.forge.role": "executor" } });
     fake.addInstance("agent-forge", "agent-executor-4", { status: "Running", config: { "user.forge.role": "executor", "user.forge.mission": JSON.stringify(HELD) } });
+    fake.addInstance("agent-forge", "agent-executor-5", { status: "Running", config: { "user.forge.role": "executor", "user.forge.mission": "{not json" } });
     return fake;
   };
   const deleted = (ctx: ReturnType<typeof fakeContext>) => ctx.calls.filter((c) => c.includes("delete")).map((c) => c.at(-2));
@@ -83,7 +84,7 @@ test("remove: a stray executor goes on a yes only; one in the config, the contro
   assert.equal(await cmdTeam(ctx, ["remove", "agent-executor-3"]), 0);
   assert.deepEqual(deleted(ctx), ["agent-executor-3"]);
   assert.ok(!fake.instances.get("agent-forge")!.has("agent-executor-3"));
-  for (const [name, refusal] of [["agent-executor-2", /in the config/], ["agent-control", /not an executor left/], ["agent-executor-4", /holds a mission/]] as const) {
+  for (const [name, refusal] of [["agent-executor-2", /in the config/], ["agent-control", /not an executor left/], ["agent-executor-4", /holds a mission/], ["agent-executor-5", /cannot be read/]] as const) {
     const { ctx } = project(strays());
     await assert.rejects(cmdTeam(ctx, ["remove", name], { force: true }), (e) => e instanceof Error && refusal.test(e.message));
     assert.deepEqual(deleted(ctx), [], name);

@@ -82,6 +82,10 @@ test("the control's size fits beside the executors or is refused, and the execut
   assert.throws(() => checkControl(remote(16), RESERVE, GIB, 2, 4 * GIB), (e) => e instanceof ForgeError && /at least/.test(e.message));
   // Executors at the profile's limit are not counted.
   assert.equal(checkControl(remote(16), RESERVE, 12 * GIB, 2, null), 12 * GIB);
+  // Even then, the control alone fits in the machine: never more than it has, never Infinity.
+  for (const bytes of [16 * GIB, Infinity]) {
+    assert.throws(() => checkControl(remote(16), RESERVE, bytes, 2, null), (e) => e instanceof ForgeError && /fit in the machine/.test(e.message));
+  }
   // A larger control leaves less room: 16 GiB with a control of 8 GiB holds one executor of 4 GiB, not two.
   assert.deepEqual(sizeLines({ ...remote(16), controlBytes: 8 * GIB }, RESERVE).map((l) => [l.executors, l.controlBytes]), [[1, 8 * GIB]]);
 });
