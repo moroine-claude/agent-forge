@@ -100,6 +100,15 @@ test("project-write adds a repository and keeps the adapter, specDir and a top-l
   assert.equal(lastJson(ctx).version, 1);
 });
 
+// Le guide ne connaît pas encore le type d'exécuteur (#347) : une écriture le garde.
+test("project-write keeps the executors' kind, packages and disk", async () => {
+  const vm = { kind: "vm", packages: ["docker.io"], disk: "50GiB" };
+  writeFileSync(cfgFile, JSON.stringify({ project: { repositories: { web: { repo: "o/web" } }, executors: { count: 2, ...vm } } }));
+  const { ctx, opts } = ctxOf(JSON.stringify(NEW));
+  assert.equal(await cmdTeam(ctx, ["project-write"], opts), 0);
+  assert.deepEqual(JSON.parse(readFileSync(cfgFile, "utf8")).project.executors, { count: 1, memory: "4GiB", ...vm });
+});
+
 test("config.json.before holds the old file", async () => {
   const old = JSON.stringify({ project: { repositories: { web: { repo: "o/web" } }, executors: { count: 2 } } });
   writeFileSync(cfgFile, old);

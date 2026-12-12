@@ -21,7 +21,14 @@ export type ProjectConfig = {
   // `base` : la branche de base déclarée ; null : la branche par défaut du dépôt,
   // lue chez le distant (repo-base.ts).
   repositories: Record<string, { repo: string; lfs: boolean; specDir: string | null; deployKey: string | null; base: string | null }>;
-  executors: { count: number; memory: string | null; cpu: number | null; strict: boolean; plugins: string[]; env: string | null };
+  // `kind` : des containers (le défaut) ou des VM Incus où l'agent est root
+  // (#347). `packages` : les paquets apt que l'image VM ajoute ; `disk` : la
+  // taille du disque racine de la VM, null : celle du profil. Les deux, et
+  // `strict`, n'ont de sens que pour un seul des deux types.
+  executors: {
+    count: number; memory: string | null; cpu: number | null; strict: boolean; plugins: string[]; env: string | null;
+    kind: "container" | "vm"; packages: string[]; disk: string | null;
+  };
   // `adapter` : un connecteur de tickets hors de ce dépôt (docs/connector.md),
   // un exécutable de l'hôte et son fichier d'identifiants ; null : la base Markdown.
   tickets: { base: string; prefix: string; studio?: StudioSettings; adapter: { command: string; credential: string | null } | null };
@@ -39,6 +46,10 @@ export type ProjectConfig = {
 // motif pour la config, l'API (missions.ts) et `forge upload-pack`.
 export { REPO_NAME };
 export const DEFAULT_TICKETS_BASE = "~/.local/share/agent-forge/tickets";
+// Un nom de paquet apt : il finit dans la ligne d'apt de l'image, jamais une
+// option (« -o »), un chemin ou deux mots. 64 noms au plus.
+export const PACKAGE_NAME = /^[a-z0-9][a-z0-9+.-]{1,63}$/;
+export const MAX_PACKAGES = 64;
 export const DEFAULT_BRIEFS_DIR = "~/.local/share/agent-forge/briefs";
 
 // Un dossier relatif d'un dépôt : des segments de [A-Za-z0-9._-], ni « / » en
@@ -88,7 +99,7 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     throw invalid("project.repositories", "an object with at least one repository", p.repositories);
   }
 
-  const e = fields(p.executors, "project.executors", ["count", "memory", "cpu", "strict", "plugins", "env"]);
+  const e = fields(p.executors, "project.executors", ["count", "memory", "cpu", "strict", "plugins", "env", "kind", "packages", "disk"]);
   if (typeof e.count !== "number" || !Number.isInteger(e.count) || e.count < 1 || e.count > 16) {
     throw invalid("project.executors.count", "an integer from 1 to 16", e.count);
   }
@@ -102,7 +113,12 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     strict: bool(invalid, "project.executors.strict", e.strict),
     plugins: plugins(invalid, "project.executors.plugins", e.plugins),
     env: envPath(invalid, "project.executors.env", e.env),
+    ...vmSettings(invalid, e),
   };
+  // Le mode strict passe par le proxy, qu'une VM où l'agent est root contournerait.
+  if (executors.kind === "vm" && executors.strict) {
+    throw invalid("project.executors.strict", 'false with kind "vm" (a VM executor cannot be strict)', e.strict);
+  }
 
   const t = fields(p.tickets ?? {}, "project.tickets", ["base", "prefix", "adapter", "studio"]);
   const base = t.base ?? DEFAULT_TICKETS_BASE;
@@ -165,4 +181,24 @@ export function parseProject(path: string, raw: unknown): ProjectConfig | null {
     repositories, executors, tickets: { base, prefix, adapter, ...(studio && { studio }) },
     briefs: { dir, ...(briefsStudio && { studio: briefsStudio }) }, control, gitIdentity,
   };
+}
+
+// `kind`, `packages` et `disk` des exécuteurs : un fichier sans eux est un
+// projet de containers, comme avant.
+function vmSettings(invalid: ReturnType<typeof configHelpers>["invalid"], e: Record<string, unknown>): Pick<ProjectConfig["executors"], "kind" | "packages" | "disk"> {
+  const kind = e.kind ?? "container";
+  if (kind !== "container" && kind !== "vm") throw invalid("project.executors.kind", '"container" or "vm"', e.kind);
+  if (kind === "container") {
+    // [] et null : la forme que forge relit, sans paquet ni disque.
+    if (!(e.packages === undefined || (Array.isArray(e.packages) && e.packages.length === 0))) {
+      throw invalid("project.executors.packages", 'absent unless kind is "vm"', e.packages);
+    }
+    if (e.disk !== undefined && e.disk !== null) throw invalid("project.executors.disk", 'absent unless kind is "vm"', e.disk);
+    return { kind, packages: [], disk: null };
+  }
+  const packages = e.packages ?? [];
+  if (!Array.isArray(packages) || packages.length > MAX_PACKAGES || !packages.every((n) => typeof n === "string" && PACKAGE_NAME.test(n))) {
+    throw invalid("project.executors.packages", `a list of at most ${MAX_PACKAGES} apt package names such as git or g++`, e.packages);
+  }
+  return { kind, packages: packages as string[], disk: memory(invalid, "project.executors.disk", e.disk) };
 }

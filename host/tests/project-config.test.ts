@@ -25,12 +25,33 @@ test("no project by default", () => {
 test("a minimal project gets its defaults", () => {
   assert.deepEqual(parse(proj()).project, {
     repositories: { web: { repo: "o/web", lfs: false, specDir: null, deployKey: null, base: null } },
-    executors: { count: 2, memory: null, cpu: null, strict: false, plugins: [], env: null },
+    executors: { count: 2, memory: null, cpu: null, strict: false, plugins: [], env: null, kind: "container", packages: [], disk: null },
     tickets: { base: "~/.local/share/agent-forge/tickets", prefix: "T", adapter: null },
     briefs: { dir: "~/.local/share/agent-forge/briefs" },
     control: { memory: null },
     gitIdentity: null,
   });
+});
+
+// Des exécuteurs en VM (#347) : le type, les paquets de l'image, le disque.
+// Un nom de paquet finit dans la ligne d'apt de l'image : jamais une option,
+// un chemin ou deux mots.
+test("executors.kind: container or vm; packages and disk only for a vm; never strict with a vm", () => {
+  const vm = parse(proj({ executors: { count: 1, kind: "vm", packages: ["docker.io", "g++", "libc6-dev"], disk: "50GiB" } })).project!.executors;
+  assert.deepEqual([vm.kind, vm.packages, vm.disk], ["vm", ["docker.io", "g++", "libc6-dev"], "50GiB"]);
+  const bare = parse(proj({ executors: { count: 1, kind: "vm" } })).project!.executors;
+  assert.deepEqual([bare.kind, bare.packages, bare.disk], ["vm", [], null]);
+  assert.equal(parse(proj({ executors: { count: 1, kind: "container" } })).project!.executors.kind, "container");
+  for (const kind of ["VM", "lxc", "", 1]) rejects(proj({ executors: { count: 1, kind } }), /project\.executors\.kind/);
+  for (const name of ["-o", "a b", "x;y", "../x", "a", "A", "x".repeat(65), 3]) {
+    rejects(proj({ executors: { count: 1, kind: "vm", packages: [name] } }), /project\.executors\.packages/);
+  }
+  rejects(proj({ executors: { count: 1, kind: "vm", packages: "git" } }), /project\.executors\.packages/);
+  rejects(proj({ executors: { count: 1, kind: "vm", packages: Array.from({ length: 65 }, (_, i) => `p${i}`) } }), /project\.executors\.packages/);
+  rejects(proj({ executors: { count: 1, kind: "vm", disk: "big" } }), /project\.executors\.disk/);
+  rejects(proj({ executors: { count: 1, packages: ["git"] } }), /project\.executors\.packages/);
+  rejects(proj({ executors: { count: 1, kind: "container", disk: "50GiB" } }), /project\.executors\.disk/);
+  rejects(proj({ executors: { count: 1, kind: "vm", strict: true } }), /project\.executors\.strict/);
 });
 
 // The control container's own limit (first-install spec, §6.3, step 3).
@@ -57,7 +78,7 @@ test("tickets.adapter: an absolute command, an optional credential file; anythin
 test("a full project round-trips", () => {
   const project = {
     repositories: { web: { repo: "o/web", lfs: true, specDir: "docs/specs", deployKey: null, base: null }, "api-2": { repo: "o/api", lfs: false, specDir: null, deployKey: null, base: null } },
-    executors: { count: 16, memory: "8GiB", cpu: 4, strict: true, plugins: ["p@m"], env: "~/x.env" },
+    executors: { count: 16, memory: "8GiB", cpu: 4, strict: true, plugins: ["p@m"], env: "~/x.env", kind: "container", packages: [], disk: null },
     tickets: { base: "/srv/tickets", prefix: "FG", adapter: null },
     briefs: { dir: "/srv/briefs" },
     control: { memory: "2GiB" },
