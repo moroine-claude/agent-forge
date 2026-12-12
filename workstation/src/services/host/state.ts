@@ -28,6 +28,9 @@ export type LaptopHost = {
   adminKey: string;
   exposure: "local" | "public" | "lan";
   identityAgent?: string;
+  // Asked once for a new remote or cloud host: the inventory then installs QEMU (incus_vm_support), for
+  // executors that are VMs (#347). Absent: no.
+  vmSupport?: boolean;
   // How long the shared SSH connection outlives its last use (OpenSSH's
   // ControlPersist: a number and s, m, h, d or w); absent means 8h.
   sshPersist?: string;
@@ -110,6 +113,7 @@ function isHost(h: unknown): h is LaptopHost {
     str("kind") && KINDS.includes(o.kind as string) &&
     str("exposure") && EXPOSURES.includes(o.exposure as string) &&
     (o.identityAgent === undefined || typeof o.identityAgent === "string") &&
+    (o.vmSupport === undefined || typeof o.vmSupport === "boolean") &&
     (o.sshPersist === undefined || (typeof o.sshPersist === "string" && PERSIST.test(o.sshPersist))) &&
     (o.relayAddress === undefined || typeof o.relayAddress === "string") &&
     (o.deployed === undefined || typeof o.deployed === "string") &&

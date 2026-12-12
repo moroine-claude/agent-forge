@@ -489,16 +489,17 @@ test("a remote install asks its questions once and saves them first", async () =
   const rules: ExecRule[] = [{ match: "ssh -G github.com", stdout: "user git\nidentityagent /run/agent.sock\n" }];
   // The first connection fails: the answers are saved already.
   const first = laptop(world, {
-    rules, answers: ["acme", "", 2, "alice", 2, "~/keys/admin"],
+    rules, answers: ["acme", "", 2, "alice", 1, 2, "~/keys/admin"],
     attachRules: [{ match: "ubuntu@203.0.113.10", code: 255 }],
   });
   await assert.rejects(cmdInstall(first, REMOTE),
     /The first SSH connection step failed: the next forge install --host forge-acme offers to try again or to change these answers\./);
   assert.deepEqual(asked(first), [
     "Host name: forge-<name>", "Admin account (default ubuntu)", "Exposure",
-    asked(first)[3], "Key the admin account accepts", "Private key file",
+    asked(first)[3], asked(first)[4], "Key the admin account accepts", "Private key file",
   ]);
   assert.match(asked(first)[3], /^Forge user name \(default .+\)$/);
+  assert.match(asked(first)[4], /^Can this host start VMs for executors\?/);
   assert.deepEqual(first.attachCalls.map((a) => a.argv), [[
     "ssh", "-o", `UserKnownHostsFile=${knownHostsPath()}`, "-o", "IdentitiesOnly=yes",
     "-o", "IdentityAgent=/run/agent.sock", "-i", join(home, "keys/admin"), "ubuntu@203.0.113.10", "true",
@@ -520,6 +521,7 @@ test("a remote install asks its questions once and saves them first", async () =
   assert.ok(inventory.includes(`ansible_ssh_private_key_file: "${join(home, "keys/admin")}"`), inventory);
   assert.match(inventory, /forge_exposure: "lan"/);
   assert.match(inventory, /- name: "alice"/);
+  assert.doesNotMatch(inventory, /incus_vm_support/);
   const block = readFileSync(join(home, ".ssh/config.d/agent-forge.config"), "utf8");
   assert.match(block, /Host forge-acme\n[\s\S]*IdentityAgent \/run\/agent.sock/);
   assert.deepEqual(loadHosts()[0].done, ALL);
@@ -530,7 +532,7 @@ test("a remote install asks its questions once and saves them first", async () =
 const FAILED_FIRST = { match: "ubuntu@203.0.113.10", code: 255 };
 
 async function remoteFailedAtFirstConnection(world: World, listed = ["forge-acme"]): Promise<void> {
-  const first = laptop(world, { answers: ["acme", "ubuntu", 1, "alice", null], attachRules: [FAILED_FIRST] });
+  const first = laptop(world, { answers: ["acme", "ubuntu", 1, "alice", 1, null], attachRules: [FAILED_FIRST] });
   await assert.rejects(cmdInstall(first, REMOTE), ForgeError);
   assert.deepEqual(loadHosts().map((h) => h.name), listed);
   assert.deepEqual(loadHosts().find((h) => h.name === "forge-acme")?.done, []);
@@ -539,7 +541,7 @@ async function remoteFailedAtFirstConnection(world: World, listed = ["forge-acme
 test("the retry offer comes only for a remote whose first connection never succeeded", async () => {
   // A remote that failed later, at the playbook: its first connection succeeded.
   const world: World = { vm: null };
-  const failed = laptop(world, { answers: ["acme", "ubuntu", 1, "alice", null], attachRules: [{ match: "ansible-playbook -i", code: 2 }] });
+  const failed = laptop(world, { answers: ["acme", "ubuntu", 1, "alice", 1, null], attachRules: [{ match: "ansible-playbook -i", code: 2 }] });
   await assert.rejects(cmdInstall(failed, REMOTE), ForgeError);
   const again = laptop(world, { answers: [1, 2] });
   assert.equal(await cmdInstall(again, { ...OPTS, host: "forge-acme" }), 0);
@@ -583,7 +585,7 @@ test("forgetting the answers removes the host and lets --remote ask again", asyn
   ]);
 
   // Answered again, with the admin account that works.
-  const fresh = laptop(world, { answers: ["acme", "debian", 1, "alice", null, 1, 2] });
+  const fresh = laptop(world, { answers: ["acme", "debian", 1, "alice", 1, null, 1, 2] });
   assert.equal(await cmdInstall(fresh, REMOTE), 0);
   assert.equal(asked(fresh)[0], "Host name: forge-<name>");
   assert.ok(!asked(fresh).includes(RETRY));
@@ -593,7 +595,7 @@ test("forgetting the answers removes the host and lets --remote ask again", asyn
 
 test("a remote admin that accepts the GitHub key uses its public half", async () => {
   const world: World = { vm: null };
-  const ctx = laptop(world, { answers: ["forge-acme", "ubuntu", 1, "alice", null, 1, 2] });
+  const ctx = laptop(world, { answers: ["forge-acme", "ubuntu", 1, "alice", 1, null, 1, 2] });
   assert.equal(await cmdInstall(ctx, REMOTE), 0);
   const [h] = loadHosts();
   assert.equal(h.adminKey, forgeKeyPath("forge-acme"));
@@ -608,7 +610,10 @@ test("a remote admin that accepts the GitHub key uses its public half", async ()
 
 test("a remote re-run finds its host by address or by name", async () => {
   const world: World = { vm: null };
-  assert.equal(await cmdInstall(laptop(world, { answers: ["acme", "", 1, "alice", null, 1, 1, 1] }), REMOTE), 0);
+  // A yes to VM support is kept with the host and reaches the inventory (the incus role installs QEMU).
+  assert.equal(await cmdInstall(laptop(world, { answers: ["acme", "", 1, "alice", 2, null, 1, 1, 1] }), REMOTE), 0);
+  assert.equal(loadHosts()[0].vmSupport, true);
+  assert.match(readFileSync(inventoryPath("forge-acme"), "utf8"), /^ {4}incus_vm_support: true$/m);
   for (const opts of [REMOTE, { ...OPTS, host: "forge-acme" }]) {
     const ctx = laptop(world);
     assert.equal(await cmdInstall(ctx, opts), 0);
@@ -631,7 +636,7 @@ test("the remote questions are checked and nothing is saved on a bad answer", as
     ["no exposure", ["acme", "ubuntu", null], /exposure/i],
     ["an invalid user", ["acme", "ubuntu", 1, "Alice Smith"], /Alice Smith/],
     ["the admin as user", ["acme", "ubuntu", 1, "ubuntu"], /ubuntu/],
-    ["a missing key file", ["acme", "ubuntu", 1, "alice", 2, "/nowhere/key"], /\/nowhere\/key/],
+    ["a missing key file", ["acme", "ubuntu", 1, "alice", 1, 2, "/nowhere/key"], /\/nowhere\/key/],
   ];
   for (const [what, answers, re] of cases) {
     const ctx = laptop({ vm: null }, { answers });
@@ -643,7 +648,7 @@ test("the remote questions are checked and nothing is saved on a bad answer", as
 
 // With no option, forge install never creates a VM nobody asked for.
 async function finishedRemote(world: World): Promise<void> {
-  assert.equal(await cmdInstall(laptop(world, { answers: ["acme", "", 1, "alice", null, 1, 2] }), REMOTE), 0);
+  assert.equal(await cmdInstall(laptop(world, { answers: ["acme", "", 1, "alice", 1, null, 1, 2] }), REMOTE), 0);
 }
 
 test("no option updates forge-local when it is listed, without asking", async () => {
@@ -719,7 +724,7 @@ test("forgetting a remote's answers rewrites forge's SSH file", async () => {
 test("a remote host defined by hand in ~/.ssh/config stops the install", async () => {
   const world: World = { vm: null };
   const rules: ExecRule[] = [{ match: "ssh -G forge-acme", stdout: "host forge-acme\nhostname 198.51.100.7\nport 22\n" }];
-  const ctx = laptop(world, { rules, answers: ["acme", "ubuntu", 1, "alice", null] });
+  const ctx = laptop(world, { rules, answers: ["acme", "ubuntu", 1, "alice", 1, null] });
   await assert.rejects(cmdInstall(ctx, REMOTE), (e: Error) =>
     e instanceof ForgeError && /Host forge-acme/.test(e.message) && /remove/.test(e.message));
   assert.deepEqual(asked(ctx), ["Host name: forge-<name>"]);
@@ -1053,7 +1058,7 @@ const playbooks = () => [
 // the Include accepted, both tokens pasted, the link and Herdr App's
 // telemetry declined.
 async function newCloud(): Promise<FakeContext> {
-  const ctx = cloudLaptop({ answers: ["dev", "alice", ...CLOUD_ANSWERS, TRUSTED, 1, 2, TOKEN, BOT_TOKEN, 2, 2] });
+  const ctx = cloudLaptop({ answers: ["dev", "alice", 1, ...CLOUD_ANSWERS, TRUSTED, 1, 2, TOKEN, BOT_TOKEN, 2, 2] });
   assert.equal(await cmdInstall(ctx, { checkout: CHECKOUT, cloud: true, sleep: noWait }), 0);
   return ctx;
 }
@@ -1119,7 +1124,7 @@ test("the relay's first connection happens while its key is unknown", async () =
 // after a failure at the relay step replays both playbooks, then the step.
 test("a resume after a relay failure with the relay's inventory edited since re-runs both playbooks", async () => {
   const first = cloudLaptop({
-    answers: ["dev", "alice", ...CLOUD_ANSWERS, TRUSTED, 1, 2, TOKEN, BOT_TOKEN, 2, 2],
+    answers: ["dev", "alice", 1, ...CLOUD_ANSWERS, TRUSTED, 1, 2, TOKEN, BOT_TOKEN, 2, 2],
     rules: [{ match: "github-token.new", code: 1 }],
   });
   await assert.rejects(cmdInstall(first, { checkout: CHECKOUT, cloud: true, sleep: noWait }));
@@ -1343,7 +1348,7 @@ test("a host that does not answer at a step is said unreachable, not refused", a
   // No token is asked of a host that did not answer.
   assert.ok(!asked(ctx).includes("Claude token"), asked(ctx).join("\n"));
 
-  const remote = laptop({ vm: null }, { answers: ["acme", "", 1, "alice", 1], attachRules: [{ match: "ubuntu@203.0.113.10", code: 255 }] });
+  const remote = laptop({ vm: null }, { answers: ["acme", "", 1, "alice", 1, 1], attachRules: [{ match: "ubuntu@203.0.113.10", code: 255 }] });
   await assert.rejects(cmdInstall(remote, REMOTE), (e: Error) => e instanceof HostUnreachable);
 });
 
@@ -1358,7 +1363,7 @@ test("a remote host too small for one executor of 2 GiB is told so after its fir
     { match: "'/proc/meminfo'", stdout: "MemTotal:        3900000 kB\nMemFree: 1 kB\n" },
     { match: "'nproc'", stdout: "2\n" },
   ];
-  const ctx = laptop(world, { rules, answers: ["acme", "", 2, "alice", 2, "~/keys/admin"] });
+  const ctx = laptop(world, { rules, answers: ["acme", "", 2, "alice", 1, 2, "~/keys/admin"] });
   await assert.rejects(cmdInstall(ctx, REMOTE), /forge-acme has 3\.7 GiB[^]*one executor of 2 GiB/);
   assert.ok(!called(ctx).some((c) => c.startsWith("ansible-galaxy collection") || (c.startsWith("ansible-playbook") && !c.endsWith("--version"))), called(ctx).join("\n"));
   assert.deepEqual(loadHosts()[0].done, []);
@@ -1368,6 +1373,6 @@ test("a remote host too small for one executor of 2 GiB is told so after its fir
 // pour un hôte distant seulement ; un hôte cloud a sa taille par OpenTofu.
 test("a cloud host is never refused for its memory at its first connection", async () => {
   const small: ExecRule[] = [{ match: "'/proc/meminfo'", stdout: "MemTotal:        3900000 kB\n" }, { match: "'nproc'", stdout: "2\n" }];
-  const ctx = cloudLaptop({ rules: small, answers: ["dev", "alice", ...CLOUD_ANSWERS, TRUSTED, 1, 2, TOKEN, BOT_TOKEN, 2, 2] });
+  const ctx = cloudLaptop({ rules: small, answers: ["dev", "alice", 1, ...CLOUD_ANSWERS, TRUSTED, 1, 2, TOKEN, BOT_TOKEN, 2, 2] });
   assert.equal(await cmdInstall(ctx, { checkout: CHECKOUT, cloud: true, sleep: noWait }), 0);
 });

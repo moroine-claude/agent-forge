@@ -35,6 +35,8 @@ export function renderInventory(
   h: LaptopHost,
   o: { forgeKey: string; adminKeyFile: string; knownHosts: string;
     contributor?: { upstream: string; fork: string; gitName: string; gitEmail: string };
+    // The full incus package, with QEMU, for executors that are VMs (the incus role's incus_vm_support).
+    vmSupport?: boolean;
   },
 ): string {
   // No ansible_port for a remote host: an explicit one would stop the preflight
@@ -56,6 +58,7 @@ export function renderInventory(
     `      ansible_ssh_common_args: ${q(sshCommonArgs(h, o.knownHosts))}`,
     "  vars:",
     `    forge_exposure: ${q(h.exposure)}`,
+    ...(o.vmSupport === true ? ["    incus_vm_support: true"] : []),
     ...(o.contributor
       ? [
         `    forge_contributor_upstream: ${q(o.contributor.upstream)}`,

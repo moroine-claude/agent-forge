@@ -82,6 +82,20 @@ test("remote inventory has no HostKeyAlias, accept-new or ansible_port", { skip:
   assert.doesNotMatch(h.ansible_ssh_common_args, /HostKeyAlias|accept-new/);
 });
 
+// Read by the incus role (incus_vm_support): QEMU only on a host whose install asked for VMs.
+test("the inventory asks for VM support only when the install was told so", { skip: !hasAnsible }, () => {
+  const dir = mkdtempSync(join(tmpdir(), "inv-"));
+  for (const vmSupport of [true, false, undefined]) {
+    const file = join(dir, `inventory-${String(vmSupport)}.yml`);
+    writeFileSync(file, renderInventory(remote, { ...opts(), ...(vmSupport === undefined ? {} : { vmSupport }) }));
+    const r = spawnSync("ansible-inventory", ["-i", file, "--list"], { encoding: "utf8" });
+    assert.equal(r.status, 0, r.stderr);
+    const h = JSON.parse(r.stdout)._meta.hostvars["forge-acme"];
+    if (vmSupport === true) assert.equal(h.incus_vm_support, true);
+    else assert.equal("incus_vm_support" in h, false, String(vmSupport));
+  }
+});
+
 test("remote rendering text", () => {
   const t = renderInventory(remote, opts());
   assert.doesNotMatch(t, /HostKeyAlias|accept-new|ansible_port/);

@@ -112,6 +112,8 @@ export class FakeIncus {
   readonly images = new Map<string, ImageState[]>([["default", []]]);
   storagePools = ["default"];
   firewall = "nftables";
+  // The server's instance drivers, as /1.0 writes them: "lxc" for incus-base, "lxc | qemu" with the full package.
+  drivers = "lxc";
   hostInterfaces = ["lo", "eth0"];
   private nextFingerprint = 1;
 
@@ -177,7 +179,7 @@ export class FakeIncus {
           : unsupported(argv);
       case "query":
         return rest[0] === "/1.0"
-          ? ok(JSON.stringify({ api_version: "1.0", environment: { firewall: this.firewall, server_version: this.serverVersion } }))
+          ? ok(JSON.stringify({ api_version: "1.0", environment: { firewall: this.firewall, server_version: this.serverVersion, driver: this.drivers } }))
           : unsupported(argv);
       case "list": return ok(JSON.stringify([...this.instances.get(p)!.values()].map((i) => this.listed(p, i))));
       case "info": return this.instances.get(p)!.has(rest[0]) ? ok(`Name: ${rest[0]}\n`) : fail("Instance not found");
