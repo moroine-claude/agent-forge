@@ -42,7 +42,7 @@ type LaptopOptions = {
   paramsFile?: string;
 };
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string };
-type NoticeArgs = { pid?: string; rssKib?: string };
+type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
 
 // The relay's client lives in contributor/, which only the dev VM's release holds (plan des sous-projets,
 // étape 5, décision 13): loaded when forge relay is typed, and named where it runs when it is absent.
@@ -171,7 +171,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       remote: { type: "string" }, host: { type: "string" }, "ssh-persist": { type: "string" },
       title: { type: "string" }, "body-file": { type: "string" },
       json: { type: "boolean" }, quick: { type: "boolean" }, repository: { type: "string" }, base: { type: "string" },
-      pid: { type: "string" }, "rss-kib": { type: "string" }, fresh: { type: "boolean" }, "bypass-permissions": { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
+      pid: { type: "string" }, "rss-kib": { type: "string" }, count: { type: "string" }, "limit-kib": { type: "string" }, "peak-kib": { type: "string" }, fresh: { type: "boolean" }, "bypass-permissions": { type: "boolean" }, brief: { type: "string" }, name: { type: "string" },
       spec: { type: "boolean" }, answers: { type: "boolean" }, split: { type: "boolean" }, watch: { type: "boolean" },
       "bounded-pilot": { type: "boolean" },
       "ask-again": { type: "boolean" }, yes: { type: "boolean" },
@@ -227,8 +227,8 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
   if (picked.length > 0 && cmd !== "ticket") throw new ForgeError("--spec, --answers and --split only go with ticket: forge ticket <id> --spec");
   if (picked.length > 1) throw new ForgeError("forge ticket prints one mission file: --spec, --answers or --split");
-  if ((values.pid !== undefined || values["rss-kib"] !== undefined) && cmd !== "notify") {
-    throw new ForgeError("--pid and --rss-kib only go with notify");
+  if ((values.pid !== undefined || values["rss-kib"] !== undefined || values.count !== undefined || values["limit-kib"] !== undefined || values["peak-kib"] !== undefined) && cmd !== "notify") {
+    throw new ForgeError("--pid, --rss-kib, --count, --limit-kib and --peak-kib only go with notify");
   }
   if (values["ask-again"] && cmd !== "install") throw new ForgeError("--ask-again only goes with install: forge install --ask-again");
   if (values["ssh-persist"] !== undefined && cmd !== "install") {
@@ -241,7 +241,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
     { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort },
-    { pid: values.pid, rssKib: values["rss-kib"] });
+    { pid: values.pid, rssKib: values["rss-kib"], count: values.count, limitKib: values["limit-kib"], peakKib: values["peak-kib"] });
 }
 
 await exitWhenWritten(await main());

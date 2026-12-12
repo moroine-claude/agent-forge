@@ -32,9 +32,11 @@ forge help internal: the commands forge itself calls`;
 const INTERNAL = `The commands forge itself calls (a human seldom types them)
 
   api serve                         Answer the project containers' requests (the forge-api user service runs it)
-  notify <container> memory-kill --pid <n> --rss-kib <n>
-                                    Tell an executor's session that the memory watchdog killed one of its
-                                    processes (the watchdog runs it; the agents have no such verb)
+  notify <container> memory-kill --pid <n> --rss-kib <n> [--limit-kib <n>] [--peak-kib <n>]
+  notify <container> memory-oom --count <n> [--limit-kib <n>] [--peak-kib <n>]
+                                    Tell an agent's session that the memory watchdog killed one of its
+                                    processes, or the kernel did at its limit, with the limit and the peak
+                                    (the watchdog runs it; the agents have no such verb)
   upload-pack <container> [<path>]  Serve a container's repository to git fetch (forge fetch calls it)
   hc-exec <container> <line>        The host's end of a Herdr App machine (forge hc-via calls it)
   image commit                      Print the commit agent-base was built from (forge install reads it)

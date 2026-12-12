@@ -379,8 +379,15 @@ After a kill it runs `forge-host notify`, which types one line written by forge
 (`[forge] memory: killed pid <n> (<name>, <size>): …`) in the agent's session,
 if that session is alive, and appends it to the API's journal. The process name
 comes from the container: `forge-host notify` cuts it and keeps it to the summary's
-characters. `notify` is a command of the host, not a verb of the API: agents
-cannot call it. Processes of an agent's Docker containers run under other
+characters. The line gives the container's limit (`memory.max`) and peak
+(`memory.peak`), and says what to do instead of retrying (an executor asks
+the human for more memory; the Pilot tells them). The watchdog also reads
+`oom_kill` in each container's `memory.events`: when the kernel itself kills a
+process at the limit (a container at `memory.max` with nothing to reclaim),
+it runs `forge-host notify <container> memory-oom`, which types
+`[forge] memory: the kernel killed …` with the same figures. The count found
+when the watchdog starts is taken as is, never told. `notify` is a command of
+the host, not a verb of the API: agents cannot call it. Processes of an agent's Docker containers run under other
 uids and are out of the watchdog's reach.
 
 It reads the cgroups and `/proc` and sends `SIGKILL`; it configures nothing in

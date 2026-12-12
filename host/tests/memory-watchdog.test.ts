@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
-  configFromEnv, commandName, createWatchdog, fullAvg10, notifyCall, pickVictim, readProc, type Config, type Proc,
+  configFromEnv, commandName, createWatchdog, fullAvg10, notifyCall, oomKills, pickVictim, readProc, type Config, type NotifyCall, type Proc,
 } from "../ansible/roles/forge_memory_watchdog/files/memory-watchdog.ts";
 
 const ME = 1000;
@@ -13,6 +13,7 @@ let clock: number;
 let killed: number[];
 let lines: string[];
 let notified: [string, number, string][];
+let calls: NotifyCall[];
 
 beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "forge-watchdog-"));
@@ -22,6 +23,7 @@ beforeEach(() => {
   killed = [];
   lines = [];
   notified = [];
+  calls = [];
 });
 afterEach(() => rmSync(root, { recursive: true, force: true }));
 
@@ -32,8 +34,13 @@ const config = (extra: Partial<Config> = {}): Config => ({
 const dog = (extra: Partial<Config> = {}) =>
   createWatchdog(config(extra), {
     now: () => clock, kill: (pid) => { killed.push(pid); }, log: (l) => lines.push(l),
-    notify: (container, v) => notified.push([container, v.pid, v.name]),
+    notify: record,
   });
+// A memory-kill call as the container, the pid and the name it carries; every call kept as it is.
+const record = (c: NotifyCall) => {
+  calls.push(c);
+  if (c.args[2] === "memory-kill") notified.push([c.args[1]!, Number(c.args[4]), c.input]);
+};
 
 const PSI = (full: number) =>
   `some avg10=${full + 4} avg60=1.00 avg300=0.10 total=1\nfull avg10=${full.toFixed(2)} avg60=1.00 avg300=0.10 total=1\n`;
@@ -188,6 +195,33 @@ test("the process name goes to forge notify on stdin, never in its argv", () => 
   const { args, input } = notifyCall("agent-acme-widgets", p);
   assert.deepEqual(args, ["notify", "agent-acme-widgets", "memory-kill", "--pid", "7", "--rss-kib", "2048"]);
   assert.equal(input, p.label);
+  // With the container's limit and peak (#333).
+  assert.deepEqual(notifyCall("agent-acme-widgets", p, { limitKib: 4194304, peakKib: 4194000 }).args.slice(7),
+    ["--limit-kib", "4194304", "--peak-kib", "4194000"]);
+});
+
+// #333: the kernel's own kills at memory.max, from memory.events' oom_kill. The first read is a baseline; each rise
+// after it is told once, with the limit (none when memory.max is "max") and the peak.
+test("a rise of oom_kill is told once, with the limit and the peak; the first read and a steady count are not", () => {
+  cgroup(C, 0, { "": [] });
+  const dir = join(root, "cgroup", C);
+  const events = (n: number) => writeFileSync(join(dir, "memory.events"), `low 0\nhigh 0\nmax 12\noom 3\noom_kill ${n}\noom_group_kill 0\n`);
+  writeFileSync(join(dir, "memory.max"), `${4 * 2 ** 30}\n`);
+  writeFileSync(join(dir, "memory.peak"), `${4 * 2 ** 30 - 4096}\n`);
+  const d = dog();
+  events(3);
+  d.tick();
+  assert.deepEqual(calls, [], "the count found at start is no news");
+  events(5);
+  d.tick();
+  d.tick();
+  assert.deepEqual(calls, [{ args: ["notify", "agent-acme-widgets", "memory-oom", "--count", "2", "--limit-kib", "4194304", "--peak-kib", "4194300"], input: "" }]);
+  writeFileSync(join(dir, "memory.max"), "max\n");
+  events(6);
+  d.tick();
+  assert.deepEqual((calls as NotifyCall[])[1]!.args, ["notify", "agent-acme-widgets", "memory-oom", "--count", "1", "--peak-kib", "4194300"]);
+  assert.deepEqual(killed, [], "the watchdog kills nothing for the kernel's kills");
+  assert.equal(oomKills("oom 1\n"), null);
 });
 
 test("a process is named from its command line, not from its comm, which Node sets to MainThread", () => {
@@ -208,7 +242,7 @@ test("a kill that fails is logged and does not stop the watchdog", () => {
   cgroup(C, 40, { "": [1] });
   proc(1, { rssKib: 10 });
   const d = createWatchdog(config(), {
-    now: () => clock, log: (l) => lines.push(l), notify: (c, v) => notified.push([c, v.pid, v.name]),
+    now: () => clock, log: (l) => lines.push(l), notify: record,
     kill: () => { throw new Error("EPERM: operation not permitted"); },
   });
   run(d, 0, 15);

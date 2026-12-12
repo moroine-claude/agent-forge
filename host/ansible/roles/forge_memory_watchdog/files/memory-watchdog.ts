@@ -15,6 +15,13 @@
 // notify` tell the agent's session; that command, which only the host can run,
 // writes the line and cleans the process name, which comes from the container.
 //
+// A container can also hit memory.max with nothing to reclaim: the kernel then
+// OOM-kills a process itself, and the watchdog had no part in it. It sees that
+// in memory.events (`oom_kill`, which counts the cgroup's subtree), and has
+// `forge notify` tell the session too (#333). Both notices carry the limit
+// (memory.max) and the peak (memory.peak), so that the agent asks for more
+// memory rather than running the same build again.
+//
 // Settings come from the environment (the unit sets them from the Ansible
 // role's variables). What it does goes to stdout, which is the journal.
 import { execFile } from "node:child_process";
@@ -125,22 +132,45 @@ export function pickVictim(procs: Proc[], uid: number): Proc | null {
   return killable.reduce<Proc | null>((best, p) => (best === null || p.rssKib > best.rssKib ? p : best), null);
 }
 
-// The `forge notify` call: the container, the numbers, and the process name,
-// which the container wrote, on stdin: no text from an agent goes in the argv
-// of a host command. forge notify cleans and cuts the name.
-export function notifyCall(container: string, v: Proc): { args: string[]; input: string } {
+// `oom_kill 3` in memory.events → 3; null when the file or the line is missing.
+export function oomKills(events: string | null): number | null {
+  const m = events?.match(/^oom_kill (\d+)$/m);
+  return m ? Number(m[1]) : null;
+}
+
+// The container's limit and peak, in KiB: memory.max ("max" when there is none) and memory.peak (a kernel before
+// 5.19 has none); each null when it cannot be read.
+export type Figures = { limitKib: number | null; peakKib: number | null };
+export function readFigures(dir: string): Figures {
+  const kib = (raw: string | null) => (raw !== null && /^\d+$/.test(raw.trim()) ? Math.floor(Number(raw.trim()) / 1024) : null);
+  return { limitKib: kib(read(join(dir, "memory.max"))), peakKib: kib(read(join(dir, "memory.peak"))) };
+}
+
+const figureArgs = (f: Figures): string[] => [
+  ...(f.limitKib === null ? [] : ["--limit-kib", String(f.limitKib)]), ...(f.peakKib === null ? [] : ["--peak-kib", String(f.peakKib)]),
+];
+
+// A `forge notify` call: the container, numbers, and for a kill the process name, which the container wrote, on
+// stdin: no text from an agent goes in the argv of a host command. forge notify cleans and cuts the name.
+export type NotifyCall = { args: string[]; input: string };
+
+export function notifyCall(container: string, v: Proc, f: Figures = { limitKib: null, peakKib: null }): NotifyCall {
   return {
-    args: ["notify", container, "memory-kill", "--pid", String(v.pid), "--rss-kib", String(v.rssKib)],
+    args: ["notify", container, "memory-kill", "--pid", String(v.pid), "--rss-kib", String(v.rssKib), ...figureArgs(f)],
     input: v.label,
   };
+}
+
+export function oomCall(container: string, count: number, f: Figures): NotifyCall {
+  return { args: ["notify", container, "memory-oom", "--count", String(count), ...figureArgs(f)], input: "" };
 }
 
 const gib = (kib: number) => kib >= 1048576 ? `${(kib / 1048576).toFixed(1)} GiB` : `${Math.round(kib / 1024)} MiB`;
 
 export type Deps = {
   now: () => number; kill: (pid: number) => void; log: (line: string) => void;
-  // Tells the container's session about the kill; it does not wait.
-  notify: (container: string, victim: Proc) => void;
+  // Tells the container's session about a kill, its own or the kernel's; it does not wait.
+  notify: (call: NotifyCall) => void;
 };
 
 export function createWatchdog(config: Config, deps: Deps) {
@@ -148,6 +178,8 @@ export function createWatchdog(config: Config, deps: Deps) {
   const since = new Map<string, number>();
   // A cgroup with nothing killable is said once per episode, not every tick.
   const unkillable = new Set<string>();
+  // The last oom_kill count read in each cgroup: the first read is a baseline, never a notice.
+  const ooms = new Map<string, number>();
 
   function tick(): void {
     let names: string[] = [];
@@ -158,7 +190,26 @@ export function createWatchdog(config: Config, deps: Deps) {
       deps.log(`cannot list ${config.cgroupRoot}: ${(e as Error).message}`);
     }
     for (const gone of [...since.keys()].filter((n) => !names.includes(n))) since.delete(gone);
-    for (const name of names) check(name);
+    for (const gone of [...ooms.keys()].filter((n) => !names.includes(n))) ooms.delete(gone);
+    for (const name of names) {
+      kernelKills(name);
+      check(name);
+    }
+  }
+
+  // The kernel's own kills at memory.max since the last tick.
+  function kernelKills(name: string): void {
+    const dir = join(config.cgroupRoot, name);
+    const now = oomKills(read(join(dir, "memory.events")));
+    if (now === null) return;
+    const before = ooms.get(name);
+    ooms.set(name, now);
+    if (before === undefined || now <= before) return;
+    const container = name.slice(config.prefix.length);
+    const f = readFigures(dir);
+    deps.log(`${container}: the kernel killed ${now - before} process${now - before === 1 ? "" : "es"} at its memory limit` +
+      `${f.limitKib === null ? "" : ` (${gib(f.limitKib)})`}`);
+    deps.notify(oomCall(container, now - before, f));
   }
 
   function check(name: string): void {
@@ -188,7 +239,7 @@ export function createWatchdog(config: Config, deps: Deps) {
     try {
       deps.kill(victim.pid);
       deps.log(`${container}: killed pid ${victim.pid} (${victim.label}, ${gib(victim.rssKib)} RSS), the biggest of its processes: ${why}`);
-      deps.notify(container, victim);
+      deps.notify(notifyCall(container, victim, readFigures(dir)));
     } catch (e) {
       deps.log(`${container}: could not kill pid ${victim.pid} (${victim.label}): ${(e as Error).message}`);
     }
@@ -226,8 +277,8 @@ async function main(): Promise<void> {
   const log = (line: string) => console.log(line);
   const forge = process.env.FORGE_WATCHDOG_FORGE || "forge-host";
   // argv, never a shell, and the process name on stdin. Its failure is only logged.
-  const notify = (container: string, v: Proc) => {
-    const { args, input } = notifyCall(container, v);
+  const notify = ({ args, input }: NotifyCall) => {
+    const container = args[1];
     const child = execFile(forge, args, { timeout: 60_000 },
       (err, _out, stderr) => { if (err) log(`${container}: could not tell its session: ${(stderr || err.message).trim().split("\n")[0]}`); });
     // A command that exits before reading its input is not an error of ours.

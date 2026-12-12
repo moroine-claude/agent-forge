@@ -115,3 +115,15 @@ test("a Pilot memory notice waits for the operator's draft and journals the rece
   const entry = JSON.parse(readFileSync(journal(), "utf8").trim());
   assert.deepEqual([entry.op, entry.to, entry.outcome], ["notify", "agent-control", "ok"]);
 });
+
+// #333: the kernel's kills at the limit are told too, and both lines carry the limit, the peak and what to do instead of
+// retrying: an executor asks the human, the Pilot tells them.
+test("memory-oom types the kernel's kill with the limit and the peak, and what to do; --count 0 is refused", async () => {
+  const ctx = setup(LIVE);
+  assert.equal(await cmdNotify(ctx, DEV, "memory-oom", { count: "2", limitKib: "4194304", peakKib: "4194300" }), 0);
+  assert.equal(sends(ctx)[0]!.at(-1), "[forge] memory: the kernel killed 2 processes at the container's memory limit (limit 4.0 GiB, peak 4.0 GiB); " +
+    "do not retry as is: make it smaller, or ask for more memory with forge-team ask");
+  await assert.rejects(() => cmdNotify(setup(LIVE), DEV, "memory-oom", { count: "0" }), /--count must be 1 or more/);
+  assert.match(memoryKillNotice(7, "vite", 2048, { limitKib: 2097152, peakKib: null }, "agent-control"),
+    /stuck at its memory limit \(limit 2\.0 GiB\); do not retry as is: tell the human; forge project/);
+});
