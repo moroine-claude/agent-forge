@@ -258,6 +258,11 @@ machine and verifies again. It needs ansible-core 2.20 or newer
 picks the exposure (default `public`, `local` with `--lima`); `--keep`
 leaves its temporary files (and the VM) in place for debugging.
 
+A VM the script creates (the default mode and `--lima`) has 2 vCPU and 2 GiB of
+memory, whatever the Lima template asks for: the test also runs inside a small
+VM, such as a VM executor. Measured with `--lima`: the whole test passes in a
+2 GiB Lima VM. `--host` machines keep their own size.
+
 After each of the two runs, the admin must still log in on a fresh SSH
 connection. A reused, multiplexed connection would hide a lockout.
 
