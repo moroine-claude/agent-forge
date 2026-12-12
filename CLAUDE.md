@@ -124,6 +124,7 @@ Dans un container d'exécution (ou de contrôle), il n'y a pas d'Incus. Le clone
 
 ### Sécurité
 - Les principes, leurs raisons et la question à poser à un changement sont dans `docs/security-principles.md` : lis-la avant de toucher un fichier critique
+- Un changement qui touche un fichier critique : avant de publier, lance le sous-agent `security-reviewer` (`.claude/agents/`) sur ta branche. Le compte rendu donne sa ligne de verdict ; ses constats vont au mainteneur, jamais sur GitHub. Il ne remplace pas la revue humaine
 - Ne jamais hardcoder de credentials, clés, tokens
 - Aucune valeur personnelle (nom, login, chemin, UID, identité, hôte, adresse) dans le repo — code, tests, docs — ni dans l'image : tout ce qui est personnel est injecté à la création du container ou vit dans la config de l'utilisateur. Seule exception : l'adresse GitHub du projet et ses références de PR (`la-fabrique-ai/runtime#N`), qui désignent le projet lui-même
 - Aucune clé SSH ni credential GitHub dans les containers ou dans l'image : l'hôte clone avec l'agent SSH de l'utilisateur, ou, pour un dépôt qui en déclare une, avec une clé de déploiement en lecture seule, un fichier de l'hôte (mode 600), jamais dans un container
