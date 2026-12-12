@@ -4,7 +4,7 @@
 // talks to Incus.
 import type { ForgeConfig } from "../config/config.ts";
 import { DEFAULT_PROJECT, forgeProject } from "./incus.ts";
-import { REJECTED_RANGES, dhcpRanges, type ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
+import { REJECTED_RANGES, dhcpRanges, parseAddress, rangeWithout, type ProxyPlan } from "../../../../shared/src/system/ipv4.ts";
 
 // Shared with sub-project 1: the host firewall matches the bridge by name.
 export const BRIDGE = "forgebr0";
@@ -14,6 +14,11 @@ export const PROFILE = "agent-forge";
 export const PROXY_INSTANCE = "forge-proxy";
 export const PROXY_PROFILE = "forge-proxy";
 export const PROXY_PORT = 3128;
+// VM executors (#347, spec 5.4): their profile, their ACL, and the TCP port of
+// the host's API on the bridge, the one thing of the host a VM reaches.
+export const VM_PROFILE = "agent-forge-vm";
+export const VM_ACL = "forge-egress-vm";
+export const VM_API_PORT = 7070;
 // aiuser in the image (role forge_image).
 export const AGENT_UID = 1001;
 
@@ -103,6 +108,62 @@ export function desiredProfile(cfg: ForgeConfig, ids: Ids, opts: { lowLevel: boo
         "security.acls": ACL,
         "security.acls.default.egress.action": "allow",
         "security.acls.default.ingress.action": "reject",
+      },
+      root: { type: "disk", path: "/", pool: cfg.storagePool, size: cfg.limits.rootDisk },
+    },
+  };
+}
+
+// forge-egress-vm: forge-egress with one hole, TCP VM_API_PORT on the bridge's
+// address. A reject wins over an allow in Incus (measured, spec 5.4), so the
+// hole is cut in the rejects: the private ranges without that address; for
+// it, a reject of every other TCP port, of UDP and of ICMP; then the allow.
+// Incus's own DHCP and DNS on the bridge stay reachable, as for a container.
+export function desiredVmAcl(bridgeAddress: string): DesiredAcl {
+  const address = parseAddress(bridgeAddress);
+  if (address === null) throw new Error(`invalid bridge address ${bridgeAddress}`);
+  const ranges = REJECTED_RANGES.flatMap((r) => rangeWithout(r, address));
+  return {
+    description: "agent-forge: VM executors, as forge-egress, and the host's API port on the bridge (managed by forge setup)",
+    config: {},
+    ingress: [],
+    egress: [
+      { action: "reject", state: "enabled", destination: ranges.join(",") },
+      { action: "reject", state: "enabled", destination: bridgeAddress, protocol: "tcp",
+        destination_port: `1-${VM_API_PORT - 1},${VM_API_PORT + 1}-65535` },
+      { action: "reject", state: "enabled", destination: bridgeAddress, protocol: "udp" },
+      { action: "reject", state: "enabled", destination: bridgeAddress, protocol: "icmp4" },
+      { action: "allow", state: "enabled", destination: bridgeAddress, protocol: "tcp", destination_port: String(VM_API_PORT) },
+    ],
+  };
+}
+
+// agent-forge-vm: what a VM executor needs of the container profile, without
+// the container-only keys (nesting, the syscall filter, raw.lxc, swap). Root
+// in a VM can change its MAC and address: Incus's filtering pins both to the
+// ones Incus gave (spec 5.4), so the ACL holds for that VM's traffic alone.
+export function desiredVmProfile(cfg: ForgeConfig, ids: Ids): DesiredProfile {
+  const config: Record<string, string> = {
+    "environment.HOME": "/home/aiuser",
+    "limits.memory": cfg.limits.memory,
+    // raw.idmap applies to the VM's virtiofs shares.
+    "raw.idmap": `uid ${ids.uid} ${AGENT_UID}\ngid ${ids.gid} ${AGENT_UID}`,
+  };
+  if (cfg.limits.cpu !== null) config["limits.cpu"] = String(cfg.limits.cpu);
+  return {
+    description: "agent-forge: VM executors (managed by forge setup)",
+    config,
+    devices: {
+      // No name: a VM names its interface itself (enp5s0).
+      eth0: {
+        type: "nic",
+        network: BRIDGE,
+        "security.acls": VM_ACL,
+        "security.acls.default.egress.action": "allow",
+        "security.acls.default.ingress.action": "reject",
+        "security.mac_filtering": "true",
+        "security.ipv4_filtering": "true",
+        "security.ipv6_filtering": "true",
       },
       root: { type: "disk", path: "/", pool: cfg.storagePool, size: cfg.limits.rootDisk },
     },

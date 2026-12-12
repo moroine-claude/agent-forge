@@ -87,6 +87,37 @@ test("every object goes to Incus as JSON on stdin", async () => {
   for (const w of objectWrites(fake)) assert.doesNotThrow(() => JSON.parse(w.input ?? ""), w.argv.join(" "));
 });
 
+// Les objets des exécuteurs en VM (#347) : seulement sur un hôte qui peut en
+// lancer (le pilote qemu d'Incus et /dev/kvm) ; ailleurs, rien de créé.
+test("a host without VM support gets neither the VM ACL nor the VM profile", async () => {
+  for (const [drivers, kvm] of [["lxc", true], ["lxc | qemu", false]] as const) {
+    const fake = new FakeIncus();
+    fake.drivers = drivers;
+    const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
+    assert.equal(await cmdSetup(c, opts({ kvm: kvm ? process.execPath : join(xdg, "no-kvm") })), 0);
+    assert.equal(fake.acls.has("forge-egress-vm"), false, drivers);
+    assert.equal(fake.profiles.get("agent-forge")!.has("agent-forge-vm"), false, drivers);
+    assert.ok(!c.out_lines.some((l) => l.includes("-vm")), c.out_lines.join("\n"));
+  }
+});
+
+test("a host with VM support gets the VM ACL and the VM profile, then leaves them unchanged", async () => {
+  const fake = new FakeIncus();
+  fake.drivers = "lxc | qemu";
+  const c = fakeContext({ incus: fake, rules: [NO_HERDR] });
+  assert.equal(await cmdSetup(c, opts({ kvm: process.execPath })), 0);
+  assert.ok(c.out_lines.includes("network acl forge-egress-vm: created"), c.out_lines.join("\n"));
+  assert.ok(c.out_lines.includes("profile agent-forge-vm: created"), c.out_lines.join("\n"));
+  const nic = fake.profiles.get("agent-forge")!.get("agent-forge-vm")!.devices.eth0;
+  assert.equal(nic["security.acls"], "forge-egress-vm");
+  assert.ok(fake.acls.get("forge-egress-vm")!.egress.some((r: Record<string, string>) => r.action === "allow" && r.destination === "10.77.0.1"));
+  const before = writes(fake).length;
+  const again = fakeContext({ incus: fake, rules: [NO_HERDR] });
+  await cmdSetup(again, opts({ kvm: process.execPath }));
+  assert.equal(writes(fake).length, before);
+  assert.ok(again.out_lines.includes("profile agent-forge-vm: unchanged"));
+});
+
 test("the proxy is created after IPv4 forwarding is checked", async () => {
   const fake = new FakeIncus();
   await assert.rejects(() => cmdSetup(fakeContext({ incus: fake, rules: [NO_HERDR] }), opts({ proc: fakeProc({ ipForward: "0" }) })), /ip_forward is 0/);

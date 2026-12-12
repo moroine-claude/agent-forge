@@ -61,6 +61,21 @@ export function isHostAddress(c: Cidr): boolean {
   return c.address !== first && c.address !== last;
 }
 
+// `range` without the one address `address`, as the CIDRs that cover the
+// rest: at each prefix length below the range's, the half that does not hold
+// the address. `range` itself when the address lies outside it.
+export function rangeWithout(range: string, address: number): string[] {
+  const r = parseCidr(range);
+  if (!r) throw new Error(`invalid range ${range}`);
+  if (!addressIn(address, range)) return [range];
+  const out: string[] = [];
+  for (let prefix = r.prefix + 1; prefix <= 32; prefix++) {
+    const sibling = (network({ address, prefix }) ^ (2 ** (32 - prefix))) >>> 0;
+    out.push(`${formatAddress(sibling)}/${prefix}`);
+  }
+  return out;
+}
+
 export function formatAddress(n: number): string {
   return [n >>> 24, (n >>> 16) & 255, (n >>> 8) & 255, n & 255].join(".");
 }

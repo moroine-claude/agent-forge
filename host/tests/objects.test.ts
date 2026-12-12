@@ -4,8 +4,9 @@ import { DEFAULT_CONFIG, type ForgeConfig, type Limits } from "../src/services/c
 import {
   ACL, BRIDGE, PROFILE, RAW_LXC, desiredAcl, desiredBridge, desiredProfile, desiredProject, desiredProxyAcl,
   desiredProxyProfile, desiredStrictAcl, effectiveEgress, egressNames, proxyInstance, lowLevelAllowed,
+  VM_ACL, VM_API_PORT, VM_PROFILE, desiredVmAcl, desiredVmProfile,
 } from "../src/services/incus/objects.ts";
-import { parseAddress, parseCidr, proxyPlan } from "../../shared/src/system/ipv4.ts";
+import { addressIn, parseAddress, parseCidr, proxyPlan } from "../../shared/src/system/ipv4.ts";
 
 const IDS = { uid: 501, gid: 20 };
 const cfg = (limits: Partial<Limits> = {}): ForgeConfig => {
@@ -168,4 +169,82 @@ test("effectiveEgress reads the expanded NIC, not a label", () => {
   assert.equal(effectiveEgress({ eth0: { "security.acls": "forge-egress" } }, n), "open");
   assert.equal(effectiveEgress({ eth0: { "security.acls": "forge-egress-strict", "security.acls.default.egress.action": "allow" } }, n), "?");
   assert.equal(effectiveEgress({}, n), "?");
+});
+
+// L'ACL des exécuteurs en VM (#347, spec 5.4) : une VM où l'agent est root
+// n'atteint de l'hôte que le port de l'API, et rien de ce que forge-egress
+// refuse par ailleurs. Une règle reject l'emporte sur un allow : le verdict est
+// « rejeté » dès qu'un reject couvre le paquet.
+type Rule = Record<string, string>;
+function ports(spec: string): [number, number][] {
+  return spec.split(",").map((p) => {
+    const [a, b] = p.split("-").map(Number);
+    return [a, b ?? a];
+  });
+}
+function rejected(egress: Rule[], dst: string, protocol: "tcp" | "udp" | "icmp4", port?: number): boolean {
+  const address = parseAddress(dst)!;
+  return egress.some((r) => {
+    if (r.action !== "reject" || r.state !== "enabled") return false;
+    if (!r.destination.split(",").some((range) => addressIn(address, range.includes("/") ? range : `${range}/32`))) return false;
+    if (r.protocol !== undefined && r.protocol !== protocol) return false;
+    if (r.destination_port !== undefined) return port !== undefined && ports(r.destination_port).some(([a, b]) => port >= a && port <= b);
+    return true;
+  });
+}
+
+test("the VM names", () => {
+  assert.deepEqual([VM_PROFILE, VM_ACL, VM_API_PORT], ["agent-forge-vm", "forge-egress-vm", 7070]);
+});
+
+test("the VM ACL reaches the bridge on TCP 7070 only, and nothing else forge-egress refuses", () => {
+  const acl = desiredVmAcl("10.77.0.1");
+  assert.deepEqual(acl.ingress, desiredAcl().ingress);
+  // The one hole: TCP 7070 on the bridge's address.
+  assert.equal(rejected(acl.egress, "10.77.0.1", "tcp", VM_API_PORT), false);
+  assert.ok(acl.egress.some((r) => r.action === "allow" && r.destination === "10.77.0.1" && r.protocol === "tcp" && r.destination_port === "7070"));
+  // Every other port of the bridge, UDP and ICMP.
+  for (const port of [1, 22, 53, 3128, 7069, 7071, 8443, 65535]) assert.ok(rejected(acl.egress, "10.77.0.1", "tcp", port), `tcp ${port}`);
+  assert.ok(rejected(acl.egress, "10.77.0.1", "udp", 53));
+  assert.ok(rejected(acl.egress, "10.77.0.1", "icmp4"));
+  // Every private range forge-egress rejects, but that one address, on any port.
+  const others = ["10.0.0.0", "10.77.0.0", "10.77.0.2", "10.77.0.255", "10.76.255.255", "10.255.255.255", "172.16.0.0",
+    "172.31.255.255", "192.168.0.1", "192.168.255.255", "169.254.169.254", "100.64.0.1", "100.127.255.255", "224.0.0.1", "239.255.255.255"];
+  for (const dst of others) {
+    assert.ok(rejected(desiredAcl().egress, dst, "tcp", VM_API_PORT), `forge-egress ${dst}`);
+    assert.ok(rejected(acl.egress, dst, "tcp", VM_API_PORT), `${dst}:7070`);
+    assert.ok(rejected(acl.egress, dst, "udp", 53), `${dst} udp`);
+  }
+  // The internet stays open, as with forge-egress.
+  assert.equal(rejected(acl.egress, "140.82.112.3", "tcp", 443), false);
+});
+
+test("the VM ACL follows the bridge's address", () => {
+  const acl = desiredVmAcl("192.168.50.1");
+  assert.equal(rejected(acl.egress, "192.168.50.1", "tcp", VM_API_PORT), false);
+  assert.ok(rejected(acl.egress, "10.77.0.1", "tcp", VM_API_PORT));
+  assert.ok(rejected(acl.egress, "192.168.50.2", "tcp", VM_API_PORT));
+});
+
+test("the VM profile: address filtering on its NIC, behind the VM ACL, and none of the container-only keys", () => {
+  const p = desiredVmProfile({ ...cfg({ cpu: 4, rootDisk: "80GiB" }), storagePool: "fast" }, IDS);
+  assert.deepEqual(p.config, {
+    "environment.HOME": "/home/aiuser",
+    "limits.memory": "75%",
+    "limits.cpu": "4",
+    "raw.idmap": "uid 501 1001\ngid 20 1001",
+  });
+  for (const key of ["security.nesting", "security.syscalls.deny_default", "raw.lxc", "limits.memory.swap"]) assert.equal(key in p.config, false, key);
+  assert.deepEqual(p.devices, {
+    eth0: {
+      type: "nic", network: "forgebr0",
+      "security.acls": "forge-egress-vm",
+      "security.acls.default.egress.action": "allow",
+      "security.acls.default.ingress.action": "reject",
+      "security.mac_filtering": "true",
+      "security.ipv4_filtering": "true",
+      "security.ipv6_filtering": "true",
+    },
+    root: { type: "disk", path: "/", pool: "fast", size: "80GiB" },
+  });
 });

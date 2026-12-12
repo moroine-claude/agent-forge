@@ -13,11 +13,12 @@ import {
   checkHost, checkIpForward, checkStoragePool, detectVirt, exposedHostAddresses, gateOverrideWarning,
   runsOnBareMetalOutsideAnsible, strictGateOverridden, strictModeSupported, type ProcPaths,
 } from "../../services/incus/host-contract.ts";
-import { forgeProject, listInstances, serverInfo } from "../../services/incus/incus.ts";
-import { proxyPlan } from "../../../../shared/src/system/ipv4.ts";
+import { forgeProject, listInstances, serverInfo, vmSupport } from "../../services/incus/incus.ts";
+import { parseCidr, formatAddress, proxyPlan } from "../../../../shared/src/system/ipv4.ts";
 import {
   ACL, BRIDGE, PROFILE, PROXY_PROFILE, desiredAcl, desiredBridge, desiredProfile, desiredProject,
   desiredProxyAcl, desiredProxyProfile, desiredStrictAcl, effectiveEgress, egressNames, proxyInstance, lowLevelAllowed,
+  VM_ACL, VM_PROFILE, desiredVmAcl, desiredVmProfile,
 } from "../../services/incus/objects.ts";
 import { allowlistPath, configPath, herdrConfigPath, repoRoot } from "../../services/config/paths.ts";
 import { convergeProxy } from "../../services/egress/proxy.ts";
@@ -33,6 +34,8 @@ export type SetupOptions = {
   waitDelayMs?: number;
   virt?: () => string | null;
   releaseRoot?: string;
+  // The device vmSupport looks for (tests point it at a file of their own).
+  kvm?: string;
 };
 
 export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<number> {
@@ -79,6 +82,14 @@ export async function cmdSetup(ctx: Context, opts: SetupOptions = {}): Promise<n
       "memory limit, which prolongs the slowdown before the memory watchdog acts.");
   }
   report("profile", PROFILE, (await converge(ctx, "profile", PROFILE, desiredProfile(config, ids, { lowLevel }))).outcome);
+
+  // 3b. VM executors (#347): their ACL and profile, only on a host that can
+  // start a VM. Elsewhere they are neither created nor touched.
+  if ((await vmSupport(ctx, { kvm: opts.kvm })).ok) {
+    const bridgeAddress = formatAddress(parseCidr(config.network.ipv4Address)!.address);
+    report("network acl", VM_ACL, (await converge(ctx, "network acl", VM_ACL, desiredVmAcl(bridgeAddress))).outcome);
+    report("profile", VM_PROFILE, (await converge(ctx, "profile", VM_PROFILE, desiredVmProfile(config, ids))).outcome);
+  }
 
   // 4. IPv4 forwarding, now that the bridge exists.
   checkIpForward(opts.proc);
