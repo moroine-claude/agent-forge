@@ -100,6 +100,12 @@ export function lineFor(m: Machine, reserveBytes: number, executorBytes: number,
 // le tout tient dans la machine. Des exécuteurs sans taille réglée (la limite du profil) ne se comptent pas.
 export function checkControl(m: Machine, reserveBytes: number, controlBytes: number, executors: number, executorBytes: number | null): number {
   if (!(controlBytes >= CONTROL)) throw new ForgeError(`the control container needs at least ${gib(CONTROL)}`);
+  // Seul, il tient aussi dans la machine, même quand les exécuteurs ne se comptent pas (et jamais Infinity).
+  if (!Number.isFinite(controlBytes) || room({ ...m, controlBytes }, reserveBytes) < 0) {
+    const keeps = m.local ? `, ${gib(LAPTOP_KEEPS)} left to it` : "";
+    throw new ForgeError(`a control container of ${gib(controlBytes)} does not fit in the machine: ` +
+      `it has ${gib(m.memoryBytes)}${keeps}, ${gib(reserveBytes)} for the system.`);
+  }
   if (executorBytes !== null && executors * executorBytes > room({ ...m, controlBytes }, reserveBytes)) {
     const keeps = m.local ? `, ${gib(LAPTOP_KEEPS)} left to it` : "";
     throw new ForgeError(
