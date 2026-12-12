@@ -33,6 +33,11 @@ HOST=""
 ADMIN="ubuntu"
 ADMIN_KEY=""
 FORGE_SSH_PORT=2222   # moves sshd away from 22, so the port change is exercised
+# The size of the VM this script creates (default and --lima), its own: not the
+# 6 GiB of the local mode's Lima template, so the test also runs inside a small
+# VM (a VM executor runs it, #347). --host machines keep their own size.
+VM_CPUS=2
+VM_MEMORY=2GiB
 
 die() { echo "vm-test: $*" >&2; exit 1; }
 USAGE="usage: $0 [--exposure public|lan|local] [--keep] [--host ADDRESS --admin-key PRIVATE_KEY [--admin USER] | --lima] | --user-data PUBLIC_KEY"
@@ -208,7 +213,8 @@ if [ "$LIMA" -eq 1 ]; then
   # a new port at every start, and known_hosts, keyed by port, would then
   # accept a changed host key silently.
   free_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
-  limactl create --tty=false --name "$VM" --set ".ssh.localPort = $free_port" "$REPO/ansible/lima/forge.yaml"
+  limactl create --tty=false --name "$VM" \
+    --set ".ssh.localPort = $free_port | .cpus = $VM_CPUS | .memory = \"$VM_MEMORY\"" "$REPO/ansible/lima/forge.yaml"
   limactl start --tty=false "$VM"
   SSH_PORT="$(limactl list "$VM" --format '{{.SSHLocalPort}}')"
   [ "$SSH_PORT" = "$free_port" ] || die "$VM's SSH port is ${SSH_PORT:-unknown}, expected $free_port"
@@ -243,7 +249,7 @@ ssh_authorized_keys:
 EOF
   echo "vm-test: creating $VM from $IMAGE"
   "$CLI" launch "$IMAGE" "$VM" --vm \
-    -c limits.cpu=2 -c limits.memory=4GiB \
+    -c limits.cpu="$VM_CPUS" -c limits.memory="$VM_MEMORY" \
     -c cloud-init.user-data="$(cat "$WORK/user-data")" \
     -d root,size=40GiB
 
