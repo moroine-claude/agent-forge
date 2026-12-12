@@ -1,6 +1,6 @@
 // Couche transport : parle à Incus, ne sait rien de forge. Tout ce qui est
 // spécifique au domaine vit dans containers.ts / worktrees.ts.
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ForgeError, type Context, type ExecResult } from "../../../../shared/src/system/context.ts";
@@ -177,7 +177,7 @@ export function deleteInstance(ctx: Context, name: string): Promise<ExecResult> 
   return ctx.exec(incus("delete", name, "--force"));
 }
 
-export type ServerInfo = { environment?: { firewall?: string; server_version?: string } };
+export type ServerInfo = { environment?: { firewall?: string; server_version?: string; driver?: string } };
 
 // `incus query /1.0` rend les infos du serveur en JSON — les mêmes que
 // `incus info`, sans parseur YAML. Niveau hôte : pas de --project.
@@ -189,6 +189,24 @@ export async function serverInfo(ctx: Context): Promise<{ ok: true; info: Server
   } catch {
     return { ok: false, error: "unreadable answer to incus query /1.0" };
   }
+}
+
+// Ce qu'il faut à l'hôte pour lancer une VM (#347) : le pilote qemu d'Incus (le paquet incus complet, pas
+// incus-base) et /dev/kvm. `reason` dit ce qui manque et comment l'ajouter. `kvm` : le chemin, que les tests fixent.
+const VM_FIX = "set incus_vm_support: true in the host's inventory, then run forge install --host <host> again";
+export async function vmSupport(ctx: Context, opts: { kvm?: string } = {}): Promise<{ ok: true } | { ok: false; reason: string }> {
+  const server = await serverInfo(ctx);
+  if (!server.ok) return { ok: false, reason: `cannot read Incus's drivers (${server.error})` };
+  const drivers = (server.info.environment?.driver ?? "").split("|").map((d) => d.trim());
+  if (!drivers.includes("qemu")) {
+    return { ok: false, reason: `this host's Incus has no qemu driver (incus-base, without QEMU): ${VM_FIX}` };
+  }
+  const kvm = opts.kvm ?? "/dev/kvm";
+  if (!existsSync(kvm)) {
+    return { ok: false, reason: `${kvm} does not exist: this host has no hardware virtualisation, which incus_vm_support ` +
+      "does not add (on a cloud VM, an instance type with nested virtualisation)" };
+  }
+  return { ok: true };
 }
 
 // Sonde : les pools sont globaux, pas de --project.

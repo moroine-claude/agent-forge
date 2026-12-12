@@ -1,14 +1,15 @@
 import { test, afterEach } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync } from "node:fs";
-import { dirname } from "node:path";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
 import { fakeContext } from "../../tests/lib/fake-context.ts";
 import { FakeIncus } from "../../tests/lib/fake-incus.ts";
 import {
   listInstances, instanceStatus, instanceExists, configGet, configSet, imageProperty,
   execAsAgent, startInstance, stopInstance, deleteInstance, forgeProject, waitReady,
   pushText, pullText, configSetMany, configUnset, deviceOverride, deviceSet, deviceRemove,
-  restartInstance, execArgv,
+  restartInstance, execArgv, vmSupport,
 } from "../src/services/incus/incus.ts";
 
 const P = ["incus", "--project", "agent-forge"];
@@ -199,4 +200,26 @@ test("device, restart and exec helpers build their argv", async () => {
     [...P, "exec", "c1", "--env", "K=V", "--", "ls", "-l"],
     [...P, "exec", "c1", "--", "true"],
   ]);
+});
+
+// What a host can start (#347): a VM needs Incus's qemu driver and /dev/kvm; the refusal names the fix.
+test("vmSupport is ok only with the qemu driver and /dev/kvm", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "kvm-"));
+  const kvm = join(dir, "kvm");
+  const check = async (drivers: string, withKvm: boolean) => {
+    const fake = FakeIncus.withRuntime();
+    fake.drivers = drivers;
+    if (withKvm) writeFileSync(kvm, ""); else rmSync(kvm, { force: true });
+    return vmSupport(fakeContext({ incus: fake }), { kvm });
+  };
+  for (const [drivers, withKvm] of [["lxc", true], ["lxc", false], ["lxc | qemu", false]] as const) {
+    const r = await check(drivers, withKvm);
+    assert.equal(r.ok, false, `${drivers} ${withKvm}`);
+    if (!r.ok) assert.match(r.reason, /incus_vm_support/);
+  }
+  assert.deepEqual(await check("lxc | qemu", true), { ok: true });
+  assert.deepEqual(await check("qemu|lxc", true), { ok: true });
+  // A server that cannot be read is not a server that can start VMs.
+  const ctx = fakeContext({ rules: [{ match: "incus query /1.0", code: 1, stderr: "not reachable" }] });
+  assert.equal((await vmSupport(ctx, { kvm })).ok, false);
 });
