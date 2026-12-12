@@ -15,7 +15,7 @@ export const PROXY_INSTANCE = "forge-proxy";
 export const PROXY_PROFILE = "forge-proxy";
 export const PROXY_PORT = 3128;
 // VM executors (#347, spec 5.4): their profile, their ACL, and the TCP port of
-// the host's API on the bridge, the one thing of the host a VM reaches.
+// the host's API on the bridge, the one port of the host their ACL lets through.
 export const VM_PROFILE = "agent-forge-vm";
 export const VM_ACL = "forge-egress-vm";
 export const VM_API_PORT = 7070;
@@ -119,6 +119,10 @@ export function desiredProfile(cfg: ForgeConfig, ids: Ids, opts: { lowLevel: boo
 // hole is cut in the rejects: the private ranges without that address; for
 // it, a reject of every other TCP port, of UDP and of ICMP; then the allow.
 // Incus's own DHCP and DNS on the bridge stay reachable, as for a container.
+// An Incus rule names only tcp, udp, icmp4 and icmp6: other IP protocols to the
+// bridge's address (GRE, SCTP, raw IP) pass this ACL, and a reject without a
+// protocol would also close the port. The host firewall's input chain (policy
+// drop, only DHCP and DNS from the bridge) is what stops them.
 export function desiredVmAcl(bridgeAddress: string): DesiredAcl {
   const address = parseAddress(bridgeAddress);
   if (address === null) throw new Error(`invalid bridge address ${bridgeAddress}`);
