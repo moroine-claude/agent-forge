@@ -420,11 +420,20 @@ and that `MemoryMin` and `OOMScoreAdjust` are in place.
 
 `incus_vm_support` (default `false`) decides what the `incus` role installs:
 false, `incus-base`, the daemon without QEMU, so the host cannot start a VM;
-true, the full `incus` package, with QEMU, for executors that are Incus VMs
-(#347). `forge install` asks it of a new remote or cloud host and writes it
-into the inventory. The host also needs `/dev/kvm` (on a cloud VM, nested
-virtualisation). Turning it back to false does not uninstall QEMU: `incus`
-stays until removed by hand.
+true, the full `incus` package, which adds QEMU to `incus-base`, for
+executors that are Incus VMs (#347). `forge install` asks it of a new remote
+or cloud host and writes it into the inventory. The host also needs
+`/dev/kvm` (on a cloud VM, nested virtualisation).
+
+Turning it back to false does not uninstall QEMU, and the host can still
+start VMs: the playbook never removes a package under running VMs. To take
+QEMU away, remove the VM executors first, then, on the host:
+
+```bash
+sudo apt remove incus
+```
+
+`incus-base` stays, and so do the containers.
 
 ## Incus storage pool
 

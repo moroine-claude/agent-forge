@@ -348,7 +348,7 @@ The same install, on a VM that you create:
      network;
    - your forge user on the host (default: your login on this machine);
    - whether the host can start VMs for executors (default no): yes installs
-     QEMU, the full `incus` package in place of `incus-base`. It is for a
+     QEMU, the full `incus` package, which adds it to `incus-base`. It is for a
      machine dedicated to agents that run Incus, Lima or the playbook's tests,
      and it needs `/dev/kvm` on the machine (nested virtualisation on a cloud
      VM). A cloud host (`forge cloud create`) is asked the same;
@@ -371,7 +371,8 @@ The same install, on a VM that you create:
    To give an installed host VM support, add `incus_vm_support: true` under
    `all.vars` in its inventory, then run `forge install --host forge-acme`
    again: the playbook installs the full `incus` package. Setting it back to
-   false does not remove QEMU from the host.
+   false does not remove QEMU from the host, which can still start VMs: see
+   "VM support" in `host/ansible/README.md` to take it away.
 
 `forge team up --host forge-acme` builds its project, and
 `forge fetch --host forge-acme` fetches its work (see
