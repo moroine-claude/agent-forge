@@ -246,6 +246,9 @@ else
 #cloud-config
 ssh_authorized_keys:
   - $(cat "$WORK/admin.pub")
+# images:ubuntu/26.04/cloud is smaller than Ubuntu's cloud images: it ships no
+# SSH server (SSH would never answer) and no chrony (the base role restarts it).
+packages: [openssh-server, chrony]
 EOF
   echo "vm-test: creating $VM from $IMAGE"
   "$CLI" launch "$IMAGE" "$VM" --vm \
