@@ -5,7 +5,7 @@
 // les mises à jour du système.
 import { ForgeError, type Context } from "../../../../shared/src/system/context.ts";
 import { repoRoot } from "../../services/install/paths.ts";
-import { imageDecision, runSetup } from "../../services/install/host-steps.ts";
+import { hostImages, imageDecision, imageName, runSetup } from "../../services/install/host-steps.ts";
 import { HostUnreachable } from "../../services/host/remote.ts";
 import { saveHost, selectHost, type LaptopHost } from "../../services/host/state.ts";
 import { checkoutHead, playbook, resumeCommand, stepsFor } from "./install.ts";
@@ -147,9 +147,12 @@ async function update(ctx: Context, host: LaptopHost, checkout: string, now: Dat
   }
   await runSetup(ctx, host);
   // L'image n'est construite que par forge install (#230).
-  const image = await imageDecision(ctx, host, checkout);
-  if (image === "build") lines.push(`agent-base is older than what builds it in this release: ${whole} rebuilds it`);
-  else if (image === "ask") lines.push(`agent-base was built from a commit this checkout does not know: ${whole} asks whether to rebuild it`);
+  for (const kind of hostImages(host)) {
+    const image = await imageDecision(ctx, host, checkout, kind);
+    const name = imageName(kind);
+    if (image === "build") lines.push(`${name} is older than what builds it in this release: ${whole} rebuilds it`);
+    else if (image === "ask") lines.push(`${name} was built from a commit this checkout does not know: ${whole} asks whether to rebuild it`);
+  }
   const code = await up(ctx, host);
   for (const l of lines) ctx.out(l);
   return code;

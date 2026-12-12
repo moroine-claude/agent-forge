@@ -292,6 +292,26 @@ test("ensureImage builds with a tty when the image is stale", async () => {
   } finally { r.clean(); }
 });
 
+// Un hôte qui lance des VM (#347) a deux images, chacune son tampon : la VM
+// fraîche n'est pas reconstruite, l'absente l'est, avec --vm.
+test("ensureImage builds agent-base-vm too on a host with VM support, by its own stamp", async () => {
+  const r = repo();
+  try {
+    const real = createContext();
+    const base = fakeContext({ rules: [
+      { match: "'forge-host' 'image' 'commit' '--vm'", stdout: "" },
+      { match: "'forge-host' 'image' 'commit'", stdout: r.c[4] },
+    ] });
+    const ctx: Context = { ...base, exec: (argv, o) => argv[0] === "ssh" ? base.exec(argv, o) : real.exec(argv, o) };
+    assert.equal(await ensureImage(ctx, { ...host, vmSupport: true }, r.dir), "built");
+    assert.deepEqual(base.attachCalls.map((c) => c.argv.at(-1)), ["'forge-host' 'image' 'build' '--vm'"]);
+    const without = fakeContext({ rules: [{ match: "'forge-host' 'image' 'commit'", stdout: r.c[4] }] });
+    const ctx2: Context = { ...without, exec: (argv, o) => argv[0] === "ssh" ? without.exec(argv, o) : real.exec(argv, o) };
+    assert.equal(await ensureImage(ctx2, host, r.dir), "fresh");
+    assert.ok(!without.calls.some((c) => c.join(" ").includes("'--vm'")));
+  } finally { r.clean(); }
+});
+
 test("ensureImage asks about an unknown commit and keeps it on null", async () => {
   const r = repo();
   try {

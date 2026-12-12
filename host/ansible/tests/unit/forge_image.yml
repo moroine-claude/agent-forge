@@ -1,0 +1,62 @@
+---
+# The image role's checks (#347). The image of VM executors adds what a VM
+# where the agent is root needs (sudo for aiuser above all): with
+# forge_image_vm false, the container image's verification must run exactly
+# the checks it ran before VM images existed, none removed and none relaxed.
+- name: Forge image
+  hosts: render
+  gather_facts: false
+  vars:
+    unit_role: "{{ playbook_dir }}/../../roles/forge_image"
+    unit_verify: "{{ lookup('ansible.builtin.file', unit_role ~ '/tasks/verify.yml') | from_yaml }}"
+    unit_main: "{{ lookup('ansible.builtin.file', unit_role ~ '/tasks/main.yml') | from_yaml }}"
+    # A task runs with forge_image_vm false when it has no condition, or the
+    # negated one.
+    unit_container_checks: >-
+      {{ unit_verify | rejectattr('when', 'defined') | map(attribute='name') | list
+         + unit_verify | selectattr('when', 'defined') | selectattr('when', 'equalto', 'not (forge_image_vm | bool)')
+           | map(attribute='name') | list }}
+    unit_container_order: "{{ unit_verify | map(attribute='name') | select('in', unit_container_checks) | list }}"
+  tasks:
+    - name: Check the container image runs today's checks, in today's order
+      ansible.builtin.assert:
+        that: unit_container_order == unit_expected
+        fail_msg: "with forge_image_vm false, verify.yml runs {{ unit_container_order }}"
+      vars:
+        unit_expected:
+          - Check that every tool answers
+          - Read the herdr-core version, as aiuser
+          - Check the herdr-core version
+          - Read Node's major version
+          - Check Node's major version
+          - Read the files copied by the role
+          - Check that apt updates without error or warning (provisioning runs it)
+          - Read aiuser's UID and GID
+          - Check aiuser's UID and GID
+          - Read the orchestrator's passwd entry, its UID and its groups
+          - Check the orchestrator's user (own UID, member of aiuser's group, no login) and setfacl
+          - List the accounts whose shell is a login shell
+          - Check that only root and aiuser can log in
+          - Read the rules in /etc/sudoers.d
+          - Check that /etc/sudoers.d holds no rule
+          - Check that aiuser can create a user namespace
+          - Run Chrome headless with its sandbox, as aiuser
+          - Check that Chrome rendered the page
+          - Read aiuser's Docker daemon info
+          - Check that aiuser's Docker daemon is rootless
+
+    - name: Check every other verification and vm.yml run only for a VM image
+      ansible.builtin.assert:
+        that:
+          - unit_vm_only | map(attribute='when') | unique == ['forge_image_vm | bool']
+          - unit_vm_import_when == 'forge_image_vm | bool'
+        fail_msg: "VM-only tasks: {{ unit_vm_only | map(attribute='name') | list }}"
+      vars:
+        unit_vm_only: "{{ unit_verify | rejectattr('name', 'in', unit_container_checks) | list }}"
+        # selectattr would split the key on its dots.
+        unit_vm_import_when: >-
+          {% for t in unit_main %}{% if t['ansible.builtin.import_tasks'] | default('') == 'vm.yml' %}{{ t.when | default('none') }}{% endif %}{% endfor %}
+
+    - name: Check the role's default builds a container image
+      ansible.builtin.assert:
+        that: not (lookup('ansible.builtin.file', unit_role ~ '/defaults/main.yml') | from_yaml).forge_image_vm

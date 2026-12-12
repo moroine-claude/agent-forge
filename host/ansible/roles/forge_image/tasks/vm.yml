@@ -1,0 +1,57 @@
+---
+# Only for the image of VM executors (forge_image_vm, #347, spec 5.2). The VM
+# is the boundary there: the agent is root in it, so aiuser gets sudo; a
+# container's image never gets any of this.
+- name: Let aiuser run anything as root without a password (the agent is root in its VM)
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/90-forge-aiuser
+    content: "aiuser ALL=(ALL:ALL) NOPASSWD: ALL\n"
+    owner: root
+    group: root
+    mode: "0440"
+    validate: visudo -cf %s
+
+# A VM's memory is its own: without swap, a build that outgrows it is killed.
+# Ubuntu's zram generator sizes the swap from the guest's memory.
+- name: Install the zram swap generator
+  ansible.builtin.apt:
+    name: systemd-zram-generator
+    state: present
+
+- name: Size the zram swap from the guest's memory
+  ansible.builtin.copy:
+    dest: /etc/systemd/zram-generator.conf
+    content: |
+      [zram0]
+      zram-size = ram / 2
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Start the zram swap
+  ansible.builtin.systemd:
+    name: systemd-zram-setup@zram0.service
+    state: started
+    daemon_reload: true
+
+# A container inherits the host's setting (the host contract lifts it); a VM
+# has its own kernel, where Ubuntu restricts unprivileged user namespaces:
+# rootless Docker and Chrome's sandbox need them (spike #347).
+- name: Lift the restriction on unprivileged user namespaces
+  ansible.builtin.copy:
+    dest: /etc/sysctl.d/60-forge-userns.conf
+    content: "kernel.apparmor_restrict_unprivileged_userns = 0\n"
+    owner: root
+    group: root
+    mode: "0644"
+
+- name: Apply it now, before rootless Docker is set up
+  ansible.builtin.command:
+    cmd: sysctl -p /etc/sysctl.d/60-forge-userns.conf
+  changed_when: true
+
+# The host drives a VM through `incus exec`, which goes through this agent.
+- name: Start the Incus agent at boot
+  ansible.builtin.systemd:
+    name: incus-agent.service
+    enabled: true

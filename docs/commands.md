@@ -258,7 +258,7 @@ Run on the host, over `ssh`, with `forge-host` (on the host, `forge` leads to `f
 | `forge-host delete [<owner/repo>] [--force]` | Delete a single-agent container, with the same guard. Its workspace and the host's mirror stay |
 | `forge-host egress [<owner/repo>] [strict\|open]` | Show or switch a stopped container's egress |
 | `forge-host egress log [<owner/repo>]` | The egress proxy's recent requests |
-| `forge-host image build` | Rebuild `agent-base` |
+| `forge-host image build [--vm]` | Rebuild `agent-base`, or with `--vm` `agent-base-vm`, the image of VM executors (a host with VM support) |
 | `forge-host completion bash` | Bash completion (already installed on the host by Ansible) |
 
 A bracketed argument left out is asked for, as a numbered menu.

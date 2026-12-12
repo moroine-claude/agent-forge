@@ -222,3 +222,43 @@ test("image commit prints nothing when there is no image", async () => {
   assert.equal(await cmdImage(ctx, "commit"), 0);
   assert.deepEqual(ctx.out_lines, []);
 });
+
+// L'image des exécuteurs en VM (#347) : construite dans une VM, publiée sous
+// son propre alias avec son propre tampon ; agent-base n'en bouge pas.
+function vmBuild(opts: { drivers?: string; kvm?: boolean; fake?: FakeIncus } = {}) {
+  const fake = opts.fake ?? FakeIncus.withRuntime({ commit: "OLD" });
+  fake.drivers = opts.drivers ?? "lxc | qemu";
+  fake.addProfile("agent-forge", "agent-forge-vm");
+  const ctx = fakeContext({ incus: fake });
+  const kvm = opts.kvm === false ? join(xdg, "no-kvm") : process.execPath;
+  return { fake, ctx, run: () => cmdImage(ctx, "build", "--vm", { proc: fakeProc(), root: release(SHA), kvm }) };
+}
+
+test("image build --vm on a host without VM support launches nothing", async () => {
+  for (const o of [{ drivers: "lxc" }, { kvm: false }]) {
+    const { fake, ctx, run } = vmBuild(o);
+    await assert.rejects(run, /incus_vm_support|kvm/);
+    assert.ok(!fake.calls.some((c) => c.argv.includes("launch")), flat(ctx).join("\n"));
+  }
+});
+
+test("image build --vm builds in a VM and stamps agent-base-vm, leaving agent-base and its stamp", async () => {
+  const { fake, ctx, run } = vmBuild();
+  const before = fake.findImage("agent-forge", "agent-base")!;
+  assert.equal(await run(), 0);
+  const launch = flat(ctx).find((l) => l.includes(" launch "))!;
+  assert.match(launch, /launch images:ubuntu\/26\.04 forge-image-build --vm --profile agent-forge-vm -c environment\.HOME=\/root/);
+  assert.ok(ctx.attachCalls.some((c) => c.argv[0] === "ansible-playbook" && c.argv.join(" ").includes("-e forge_image_vm=true")));
+  assert.equal(fake.findImage("agent-forge", "agent-base-vm")!.properties["user.forge.commit"], SHA);
+  assert.deepEqual(fake.findImage("agent-forge", "agent-base"), before);
+});
+
+test("image commit --vm reads agent-base-vm's stamp, and image commit agent-base's", async () => {
+  const fake = FakeIncus.withRuntime({ commit: "c0ffee" });
+  fake.addImage("agent-forge", "agent-base-vm", { "user.forge.commit": "beef01" });
+  const container = fakeContext({ incus: fake });
+  await cmdImage(container, "commit");
+  const vm = fakeContext({ incus: fake });
+  await cmdImage(vm, "commit", "--vm");
+  assert.deepEqual([container.out_lines, vm.out_lines], [["c0ffee"], ["beef01"]]);
+});

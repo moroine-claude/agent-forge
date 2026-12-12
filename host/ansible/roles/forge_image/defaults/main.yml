@@ -2,6 +2,9 @@
 # Node.js major version, from NodeSource; the host (sub-project 1) runs the
 # same major. Moving to 26 is a change of this value.
 forge_image_node_major: 24
+# The image of VM executors (#347): forge image build --vm sets it. True adds,
+# and only then, what a VM where the agent is root needs (tasks/vm.yml).
+forge_image_vm: false
 # aiuser's UID and GID: the profile's raw.idmap maps the forge user onto them.
 forge_image_aiuser_uid: 1001
 # The orchestrator's user (spec section 6.2) and its UID/GID, distinct from aiuser's.

@@ -118,8 +118,12 @@ export async function isRunning(ctx: Context, name: string): Promise<boolean> {
   return (await instanceStatus(ctx, name)) === "Running";
 }
 
-// L'image de base unique : construite par `forge image build`.
+// Les images de base, construites par `forge image build` : celle des
+// containers, et celle des exécuteurs en VM (`--vm`, #347), chacune avec son tampon.
 export const BASE_IMAGE = "agent-base";
+export const BASE_IMAGE_VM = "agent-base-vm";
+export type InstanceKind = "container" | "vm";
+export const imageOf = (kind: InstanceKind): string => (kind === "vm" ? BASE_IMAGE_VM : BASE_IMAGE);
 
 export function containerImageCommit(ctx: Context, name: string): Promise<string> {
   return configGet(ctx, name, "user.forge.image_commit");
@@ -130,8 +134,8 @@ export function buildStatus(containerCommit: string, latest: string): BuildStatu
   return containerCommit === latest ? "up-to-date" : "behind";
 }
 
-export function latestImageCommit(ctx: Context): Promise<string> {
-  return imageProperty(ctx, BASE_IMAGE, "user.forge.commit");
+export function latestImageCommit(ctx: Context, kind: InstanceKind = "container"): Promise<string> {
+  return imageProperty(ctx, imageOf(kind), "user.forge.commit");
 }
 
 // The commit the image is built from (spec step 7): the release's COMMIT file,

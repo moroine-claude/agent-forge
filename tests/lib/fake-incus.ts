@@ -28,6 +28,8 @@ export type InstanceState = {
   name: string; status: "Running" | "Stopped"; profiles: string[]; config: Config; devices: Devices;
   // The address `list -f json` reports for eth0.
   ipv4?: string;
+  // Launched with --vm.
+  vm?: boolean;
 };
 export type FileState = { content: string; uid: string; gid: string; mode: string };
 export type ImageState = { fingerprint: string; aliases: { name: string; description: string }[]; properties: Config };
@@ -313,8 +315,10 @@ export class FakeIncus {
     const profiles: string[] = [];
     const deviceFlags: string[] = [];
     const config: Config = {};
+    let vm = false;
     for (let i = 0; i < flags.length; i++) {
-      if (flags[i] === "--profile") profiles.push(flags[++i]);
+      if (flags[i] === "--vm") vm = true;
+      else if (flags[i] === "--profile") profiles.push(flags[++i]);
       else if (flags[i] === "-d") deviceFlags.push(flags[++i]);
       else if (flags[i] === "-c") {
         const [k, v] = splitPair(flags[++i] ?? "");
@@ -346,7 +350,7 @@ export class FakeIncus {
       const base = profiles.map((n) => this.profiles.get(p)!.get(n)!.devices[dev]).find((d) => d !== undefined);
       devices[dev] = { ...(devices[dev] ?? base), [k]: v };
     }
-    this.instances.get(p)!.set(name, { name, status: "Running", profiles, config, devices });
+    this.instances.get(p)!.set(name, { name, status: "Running", profiles, config, devices, ...(vm && { vm }) });
     return ok();
   }
 

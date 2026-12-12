@@ -121,6 +121,15 @@
     that: forge_image_sudoers.stdout == ''
     fail_msg: "sudo rules found: {{ forge_image_sudoers.stdout }}"
     quiet: true
+  when: not (forge_image_vm | bool)
+
+# A VM executor's image: exactly aiuser's rule (tasks/vm.yml), nothing more.
+- name: Check that /etc/sudoers.d holds aiuser's rule only
+  ansible.builtin.assert:
+    that: "forge_image_sudoers.stdout_lines == ['aiuser ALL=(ALL:ALL) NOPASSWD: ALL']"
+    fail_msg: "sudo rules found: {{ forge_image_sudoers.stdout }}"
+    quiet: true
+  when: forge_image_vm | bool
 
 - name: Check that aiuser can create a user namespace
   ansible.builtin.command:
@@ -154,3 +163,30 @@
     that: forge_image_docker.stdout is search('(?m)^\s+rootless$')
     fail_msg: "{{ forge_image_docker.stdout }}"
     quiet: true
+
+# A VM executor's image only: the zram swap is active, and the user namespaces
+# still open after a restart (the sysctl file, not only the live setting).
+- name: Read the active swaps
+  ansible.builtin.command:
+    cmd: cat /proc/swaps
+  register: forge_image_swaps
+  changed_when: false
+  when: forge_image_vm | bool
+
+- name: Check that the zram swap is active
+  ansible.builtin.assert:
+    that: forge_image_swaps.stdout is search('(?m)^/dev/zram0\s')
+    fail_msg: "{{ forge_image_swaps.stdout }}"
+    quiet: true
+  when: forge_image_vm | bool
+
+- name: Restart the VM
+  ansible.builtin.reboot:
+    reboot_timeout: 600
+  when: forge_image_vm | bool
+
+- name: Check that aiuser can create a user namespace after the restart
+  ansible.builtin.command:
+    cmd: su - aiuser -c 'unshare -Ur true'
+  changed_when: false
+  when: forge_image_vm | bool

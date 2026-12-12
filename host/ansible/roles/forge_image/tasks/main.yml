@@ -38,6 +38,11 @@
 - name: Create aiuser and its directories
   ansible.builtin.import_tasks: aiuser.yml
 
+# Before rootless Docker, which needs the user namespaces vm.yml allows.
+- name: Prepare a VM executor's image
+  ansible.builtin.import_tasks: vm.yml
+  when: forge_image_vm | bool
+
 - name: Create the orchestrator's user
   ansible.builtin.import_tasks: orchestrator.yml
 

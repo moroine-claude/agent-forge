@@ -270,12 +270,19 @@ export async function runSetup(ctx: Context, host: LaptopHost): Promise<void> {
   if (code !== 0) throw new ForgeError("forge setup failed on the host: fix the error above");
 }
 
-// Does the host's agent-base predate the last change to what builds it? When
+// The images a host builds: agent-base, and agent-base-vm on a host that
+// starts VM executors (#347). Each carries its own stamp.
+export type ImageKind = "container" | "vm";
+export const imageName = (kind: ImageKind): string => (kind === "vm" ? "agent-base-vm" : "agent-base");
+export const hostImages = (host: LaptopHost): ImageKind[] => (host.vmSupport === true ? ["container", "vm"] : ["container"]);
+const vmFlag = (kind: ImageKind): string[] => (kind === "vm" ? ["--vm"] : []);
+
+// Does the host's image predate the last change to what builds it? When
 // the checkout cannot answer, "ask": better than 10 minutes of silent build.
 export async function imageDecision(
-  ctx: Context, host: LaptopHost, checkout: string,
+  ctx: Context, host: LaptopHost, checkout: string, kind: ImageKind = "container",
 ): Promise<"build" | "fresh" | "ask"> {
-  const image = (await remoteExec(ctx, host, ["forge-host", "image", "commit"])).stdout.trim();
+  const image = (await remoteExec(ctx, host, ["forge-host", "image", "commit", ...vmFlag(kind)])).stdout.trim();
   if (!image) return "build";
   const git = (...args: string[]) => ctx.exec(["git", "-C", checkout, ...args]);
   if ((await git("cat-file", "-e", `${image}^{commit}`)).code !== 0) return "ask";
@@ -289,15 +296,19 @@ export async function imageDecision(
 }
 
 export async function ensureImage(ctx: Context, host: LaptopHost, checkout: string): Promise<"built" | "fresh"> {
-  let decision = await imageDecision(ctx, host, checkout);
-  if (decision === "ask") {
-    const pick = await ctx.prompt.pick("agent-base was built from a commit this checkout does not know",
-      ["rebuild it (about 10 minutes)", "keep it"]);
-    decision = pick === 1 ? "build" : "fresh";
+  let built = false;
+  for (const kind of hostImages(host)) {
+    let decision = await imageDecision(ctx, host, checkout, kind);
+    if (decision === "ask") {
+      const pick = await ctx.prompt.pick(`${imageName(kind)} was built from a commit this checkout does not know`,
+        ["rebuild it (about 10 minutes)", "keep it"]);
+      decision = pick === 1 ? "build" : "fresh";
+    }
+    if (decision === "fresh") continue;
+    if (answered(host, { code: await remoteAttach(ctx, host, ["forge-host", "image", "build", ...vmFlag(kind)], true) }).code !== 0) {
+      throw new ForgeError(`the image build failed (${imageName(kind)})`);
+    }
+    built = true;
   }
-  if (decision === "fresh") return "fresh";
-  if (answered(host, { code: await remoteAttach(ctx, host, ["forge-host", "image", "build"], true) }).code !== 0) {
-    throw new ForgeError("the image build failed");
-  }
-  return "built";
+  return built ? "built" : "fresh";
 }
