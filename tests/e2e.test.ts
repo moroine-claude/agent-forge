@@ -77,6 +77,16 @@ test("an unknown option fails cleanly rather than crashing", () => {
   assert.match(r.stderr, /^Error: /m);
 });
 
+// forge install appelle forge-host image commit --vm et image build --vm par
+// SSH (#347) : l'option passe l'analyse de la ligne de commande de l'hôte.
+test("image takes --vm, and no other command does", () => {
+  const r = forge(["image", "commit", "--vm"]);
+  assert.equal(r.status, 0, r.stderr);
+  const other = forge(["list", "--vm"]);
+  assert.equal(other.status, 1);
+  assert.match(other.stderr, /--vm only goes with image/);
+});
+
 test("the bash shim runs the TypeScript entry", () => {
   const r = spawnSync(resolve("host/forge-host"), ["list"], {
     encoding: "utf8",

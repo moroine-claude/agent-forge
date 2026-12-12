@@ -40,6 +40,8 @@ type LaptopOptions = {
   by?: string;
   // forge call.
   paramsFile?: string;
+  // forge image build|commit --vm.
+  vm?: boolean;
 };
 type RelayArgs = { title?: string; bodyFile?: string; json?: boolean; quick?: boolean; repository?: string; base?: string; model?: string; effort?: string };
 type NoticeArgs = { pid?: string; rssKib?: string; count?: string; limitKib?: string; peakKib?: string };
@@ -76,7 +78,7 @@ function dispatch(
     case "pilot":
       if (a === "send" || a === "messages") throw new UsageError(ON_THE_LAPTOP(a));
       return cmdPilot(ctx, positionals.slice(1), { fresh: laptop.fresh, bypassPermissions: laptop.bypassPermissions, brief: laptop.brief });
-    case "image": return cmdImage(ctx, a, b);
+    case "image": return cmdImage(ctx, a, b ?? (laptop.vm ? "--vm" : undefined));
     case "completion": return cmdCompletion(ctx, a);
     case "help": {
       // forge help [laptop|host|internal] : la liste de la machine, ou une autre.
@@ -178,6 +180,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
       by: { type: "string" },
       model: { type: "string" }, effort: { type: "string" },
       "params-file": { type: "string" },
+      vm: { type: "boolean" },
       help: { type: "boolean", short: "h" },
     },
     allowPositionals: true,
@@ -222,6 +225,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   if (values.json && !["team", "agents", "tickets", "ticket", "briefs", "sync", "project", "init", "hosts", "fetch"].includes(cmd)) {
     throw new ForgeError("--json only goes with team, tickets, ticket, briefs show, sync, project, init, hosts and fetch: forge team status --json, forge tickets --json");
   }
+  if (values.vm && cmd !== "image") throw new ForgeError("--vm only goes with image: forge image build --vm");
   if (values.yes && cmd !== "preview") throw new ForgeError("--yes only goes with preview: forge preview <ticket> --yes");
   if (values.watch && cmd !== "sync") throw new ForgeError("--watch only goes with sync: forge sync --watch 10");
   const picked = (["spec", "answers", "split"] as const).filter((k) => values[k] === true);
@@ -237,7 +241,7 @@ function parseCommandLine(ctx: Context, parsedWords: (words: string[]) => void):
   const laptop = {
     remote: values.remote, host: values.host, sshPersist: values["ssh-persist"], fresh: values.fresh === true, bypassPermissions: values["bypass-permissions"] === true, brief: values.brief, name: values.name, file: picked[0],
     watch: values.watch === true, askAgain: values["ask-again"] === true, yes: values.yes === true,
-    by: values.by, paramsFile: values["params-file"],
+    by: values.by, paramsFile: values["params-file"], vm: values.vm === true,
   };
   return () => dispatch(ctx, positionals, values.force === true, laptop,
     { title: values.title, bodyFile: values["body-file"], json: values.json, quick: values.quick, repository: values.repository, base: values.base, model: values.model, effort: values.effort },
