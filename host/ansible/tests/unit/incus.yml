@@ -100,6 +100,23 @@
       vars:
         incus_passwd: "{{ item }}"
 
+    # What a host can run: QEMU (the full incus package) only when the
+    # inventory asks for VMs; incus-base, without QEMU, otherwise.
+    - name: Check a host without VM support gets incus-base and no QEMU
+      ansible.builtin.assert:
+        that:
+          - incus_packages == ['incus-base', 'btrfs-progs']
+      loop: [false, "false", null]
+      vars:
+        incus_vm_support: "{{ item }}"
+
+    - name: Check a host with VM support gets the full incus package in place of incus-base
+      ansible.builtin.assert:
+        that:
+          - incus_packages == ['incus', 'btrfs-progs']
+      vars:
+        incus_vm_support: true
+
     - name: Remove the scratch directory
       ansible.builtin.file:
         path: "{{ unit_tmp.path }}"

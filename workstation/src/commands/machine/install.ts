@@ -160,7 +160,7 @@ export async function cmdInstall(ctx: Context, opts: InstallOptions = {}): Promi
   // and its relay has one of its own.
   await step("inventory", async () => {
     const text = renderInventory(host, {
-      forgeKey: key, adminKeyFile: host.adminKey, knownHosts: knownHostsPath(),
+      forgeKey: key, adminKeyFile: host.adminKey, knownHosts: knownHostsPath(), vmSupport: host.vmSupport === true,
       ...(host.kind === "cloud" ? { contributor: contributorVars(host.name) } : {}),
     });
     const dev = writeInventoryOnce(inventoryPath(host.name), text);
@@ -386,6 +386,17 @@ async function refuseHandDefined(ctx: Context, name: string): Promise<void> {
   }
 }
 
+// Executors that are VMs (#347) need QEMU on the host: off unless asked, and no
+// answer (no terminal) is a no. Asked of a new remote or cloud host, never of the
+// local Lima VM: VM executors are for a machine dedicated to that work. An
+// installed host's inventory is kept as it is: incus_vm_support goes there by hand.
+async function askVmSupport(ctx: Context): Promise<boolean> {
+  const answer = await ctx.prompt.pick(
+    "Can this host start VMs for executors? It installs QEMU (the full incus package); for a machine whose agents run Incus, Lima or the playbook's tests",
+    ["no", "yes"]);
+  return answer === 2;
+}
+
 // A new host's name, forge-<name>: free, and no Host block of the developer's.
 async function askHostName(ctx: Context): Promise<string> {
   const answer = (await ctx.prompt.ask("Host name: forge-<name>"))?.trim();
@@ -418,9 +429,10 @@ async function newRemoteHost(ctx: Context, address: string, key: string, agent: 
   const exposure = await ctx.prompt.pick("Exposure", ["public: a cloud VM with a public address", "lan: a machine on your network"]);
   if (exposure === null) throw new ForgeError("no exposure chosen: public or lan");
   const user = await askForgeUser(ctx, admin);
+  const vmSupport = await askVmSupport(ctx);
   const host: LaptopHost = {
     name, kind: "remote", address, port: 22, user, admin, adminKey: await adminKey(ctx, name, key),
-    exposure: exposure === 1 ? "public" : "lan", ...(agent ? { identityAgent: agent } : {}), done: [],
+    exposure: exposure === 1 ? "public" : "lan", ...(agent ? { identityAgent: agent } : {}), ...(vmSupport ? { vmSupport } : {}), done: [],
   };
   saveNewHost(host, key);
   return host;
@@ -432,10 +444,11 @@ async function newRemoteHost(ctx: Context, address: string, key: string, agent: 
 async function newCloudHost(ctx: Context, key: string, agent: string | undefined): Promise<LaptopHost> {
   const name = await askHostName(ctx);
   const user = await askForgeUser(ctx, CLOUD_ADMIN);
+  const vmSupport = await askVmSupport(ctx);
   const settings = await askCloudSettings(ctx);
   const host: LaptopHost = {
     name, kind: "cloud", address: "", port: 22, user, admin: CLOUD_ADMIN, adminKey: forgeKeyPath(name),
-    exposure: "public", ...(agent ? { identityAgent: agent } : {}), done: [],
+    exposure: "public", ...(agent ? { identityAgent: agent } : {}), ...(vmSupport ? { vmSupport } : {}), done: [],
   };
   saveCloudSettings(name, settings);
   saveNewHost(host, key);

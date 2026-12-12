@@ -48,6 +48,9 @@ all:
     # forge_incus_storage_size: ""
     # A disk or partition for the pool instead of a loop file, e.g. /dev/vdb.
     # forge_incus_storage_source: ""
+    # VMs for executors: true installs the full incus package, with QEMU, in
+    # place of incus-base. Needs /dev/kvm on the machine.
+    # incus_vm_support: false
     # Extra addresses fail2ban never bans.
     # forge_fail2ban_ignoreip: []
     # Groups of the forge user besides incus-admin (it is in exactly those;

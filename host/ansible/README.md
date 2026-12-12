@@ -416,6 +416,16 @@ and that a `forge-proxy` container under the same pressure was left alone. It
 also checks, before and after the reboot, that the watchdog holds no capability
 and that `MemoryMin` and `OOMScoreAdjust` are in place.
 
+## VM support
+
+`incus_vm_support` (default `false`) decides what the `incus` role installs:
+false, `incus-base`, the daemon without QEMU, so the host cannot start a VM;
+true, the full `incus` package, with QEMU, for executors that are Incus VMs
+(#347). `forge install` asks it of a new remote or cloud host and writes it
+into the inventory. The host also needs `/dev/kvm` (on a cloud VM, nested
+virtualisation). Turning it back to false does not uninstall QEMU: `incus`
+stays until removed by hand.
+
 ## Incus storage pool
 
 The playbook creates the btrfs pool `default` once. It uses a loop file of
